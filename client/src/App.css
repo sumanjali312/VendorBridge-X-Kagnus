@@ -1,0 +1,141 @@
+
+.dashboard-page {
+  max-width: 1200px;
+  margin: auto;
+}
+
+.dashboard-heading,
+.section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 25px;
+}
+
+.dashboard-heading h1 {
+  margin: 5px 0;
+  font-size: 27px;
+  color: #1c3023;
+}
+
+.dashboard-heading p,
+.section-heading p {
+  color: #78847b;
+  font-size: 13px;
+}
+
+.dashboard-eyebrow {
+  color: #279b58 !important;
+  font-weight: 700;
+  letter-spacing: 1px;
+  font-size: 10px !important;
+}
+
+.dashboard-add-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-radius: 6px;
+  background: #279b58;
+  color: white;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dashboard-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 30px;
+}
+
+.stat-card {
+  padding: 20px;
+  border: 1px solid #e3eae4;
+  border-radius: 9px;
+  background: white;
+}
+
+.stat-icon {
+  color: #279b58;
+  margin-bottom: 13px;
+}
+
+.stat-card p {
+  color: #68766c;
+  font-size: 13px;
+}
+
+.stat-card h2 {
+  font-size: 27px;
+  margin: 8px 0;
+}
+
+.stat-card span {
+  color: #89958d;
+  font-size: 11px;
+}
+
+.dashboard-section {
+  background: white;
+  border: 1px solid #e3eae4;
+  border-radius: 9px;
+  padding: 22px;
+}
+
+.dashboard-section h2 {
+  font-size: 18px;
+  margin: 0;
+}
+
+.dashboard-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #279b58;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.dashboard-empty {
+  min-height: 230px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #78847b;
+  padding: 20px;
+}
+
+.dashboard-empty h3 {
+  color: #26392c;
+  margin-bottom: 0;
+}
+
+.dashboard-empty p {
+  font-size: 13px;
+  max-width: 350px;
+  line-height: 1.6;
+}
+
+@media (max-width: 850px) {
+  .dashboard-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 500px) {
+  .dashboard-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .dashboard-stats {
+    grid-template-columns: 1fr;
+  }
+}
