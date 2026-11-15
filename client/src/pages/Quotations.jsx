@@ -1,115 +1,65 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Search,
   FileText,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  Eye,
-  Check,
-  X,
-  Building2,
-  CalendarDays,
-  IndianRupee,
+  Search,
   Send,
-  Download,
-  Filter,
-  ArrowUpDown,
-  PackageCheck,
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  IndianRupee,
+  X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import "./Quotations.css";
 
-const initialQuotations = [
-  {
-    id: "QUO-2026-001",
-    rfq: "RFQ-2026-001",
-    title: "Office Furniture Procurement",
-    vendor: "Modern Office Solutions",
-    vendorEmail: "sales@modernoffice.example",
-    amount: 185000,
-    delivery: "15 days",
-    submitted: "04 Nov 2026",
-    validUntil: "30 Nov 2026",
-    status: "Pending",
-    notes: "Includes desks, chairs and storage cabinets.",
-  },
-  {
-    id: "QUO-2026-002",
-    rfq: "RFQ-2026-001",
-    title: "Office Furniture Procurement",
-    vendor: "City Furnishings",
-    vendorEmail: "contact@cityfurnishings.example",
-    amount: 172500,
-    delivery: "20 days",
-    submitted: "03 Nov 2026",
-    validUntil: "25 Nov 2026",
-    status: "Pending",
-    notes: "Includes installation and one-year warranty.",
-  },
-  {
-    id: "QUO-2026-003",
-    rfq: "RFQ-2026-002",
-    title: "Computer Equipment",
-    vendor: "TechWorld Supplies",
-    vendorEmail: "orders@techworld.example",
-    amount: 425000,
-    delivery: "10 days",
-    submitted: "02 Nov 2026",
-    validUntil: "20 Nov 2026",
-    status: "Approved",
-    notes: "Laptop and monitor supply with warranty.",
-  },
-  {
-    id: "QUO-2026-004",
-    rfq: "RFQ-2026-003",
-    title: "Printer and Accessories",
-    vendor: "Print Solutions India",
-    vendorEmail: "info@printsolutions.example",
-    amount: 78000,
-    delivery: "7 days",
-    submitted: "01 Nov 2026",
-    validUntil: "18 Nov 2026",
-    status: "Rejected",
-    notes: "Printer supply with maintenance support.",
-  },
-];
+const API_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
-const invitedRfqs = [
-  {
-    id: "RFQ-2026-001",
-    title: "Office Furniture Procurement",
-    category: "Furniture",
-    description: "Supply of office desks, chairs and storage cabinets.",
-    deadline: "15 Nov 2026",
-    deliveryLocation: "Bengaluru",
-    budget: 200000,
-  },
-  {
-    id: "RFQ-2026-004",
-    title: "Office Stationery",
-    category: "Office Supplies",
-    description: "Supply of notebooks, pens, paper and other stationery.",
-    deadline: "18 Nov 2026",
-    deliveryLocation: "Bengaluru",
-    budget: 50000,
-  },
-];
+async function apiRequest(endpoint, options = {}) {
+  const response = await fetch(`${API_URL}${endpoint}`, {
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+    ...options,
+  });
 
-function formatCurrency(value) {
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.message || "Something went wrong.");
+  }
+
+  return data;
+}
+
+function money(value) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(Number(value) || 0);
 }
 
+function dateText(value) {
+  if (!value) return "—";
+
+  return new Date(value).toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 function StatusBadge({ status }) {
-  const className = status.toLowerCase().replaceAll(" ", "-");
+  const className = String(status || "Submitted")
+    .toLowerCase()
+    .replaceAll(" ", "-");
 
   return (
     <span className={`q-status q-status-${className}`}>
-      {status}
+      {status || "Submitted"}
     </span>
   );
 }
@@ -118,119 +68,222 @@ export default function Quotations() {
   const { user } = useAuth();
   const isVendor = user?.role === "Vendor";
 
-  const [quotations, setQuotations] = useState(initialQuotations);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [selectedQuotation, setSelectedQuotation] = useState(null);
-  const [selectedRfq, setSelectedRfq] = useState(null);
-  const [activeTab, setActiveTab] = useState("All");
+  const [rfqs, setRfqs] = useState([]);
+  const [quotations, setQuotations] = useState([]);
+  const [comparison, setComparison] = useState([]);
+  const [selectedRfqId, setSelectedRfqId] = useState("");
+  const [editingQuotation, setEditingQuotation] = useState(null);
 
   const [form, setForm] = useState({
-    amount: "",
-    delivery: "",
-    validUntil: "",
+    unitPrice: "",
+    totalPrice: "",
+    deliveryDays: "",
     notes: "",
   });
 
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  // Load RFQs and quotations from MongoDB through backend APIs.
+  async function loadData() {
+    try {
+      setLoading(true);
+      setError("");
+
+      const [rfqData, quotationData] = await Promise.all([
+        apiRequest("/rfqs"),
+        apiRequest("/quotations"),
+      ]);
+
+      setRfqs(rfqData.rfqs || []);
+      setQuotations(quotationData.quotations || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (user) loadData();
+  }, [user]);
+
+  const myQuotations = useMemo(
+    () => quotations,
+    [quotations]
+  );
+
+  const openRfqs = useMemo(() => {
+    const submittedRfqIds = new Set(
+      quotations.map((q) => q.rfq?._id).filter(Boolean)
+    );
+
+    return rfqs.filter((rfq) => {
+      return (
+        rfq.status === "Published" &&
+        new Date(rfq.deadline) > new Date() &&
+        !submittedRfqIds.has(rfq._id)
+      );
+    });
+  }, [rfqs, quotations]);
 
   const filteredQuotations = useMemo(() => {
-    return quotations.filter((quotation) => {
-      const matchesSearch = [
-        quotation.id,
-        quotation.rfq,
-        quotation.title,
-        quotation.vendor,
+    const term = search.toLowerCase();
+
+    return quotations.filter((q) => {
+      const text = [
+        q.rfq?.rfqNumber,
+        q.rfq?.title,
+        q.vendor?.name,
+        q.vendor?.email,
+        q.status,
       ]
         .join(" ")
-        .toLowerCase()
-        .includes(search.toLowerCase());
+        .toLowerCase();
 
-      const matchesStatus =
-        statusFilter === "All" || quotation.status === statusFilter;
-
-      const matchesTab =
-        activeTab === "All" ||
-        (activeTab === "Pending" && quotation.status === "Pending") ||
-        (activeTab === "Approved" && quotation.status === "Approved") ||
-        (activeTab === "Rejected" && quotation.status === "Rejected");
-
-      return matchesSearch && matchesStatus && matchesTab;
+      return text.includes(term);
     });
-  }, [quotations, search, statusFilter, activeTab]);
+  }, [quotations, search]);
 
-  const updateStatus = (id, status) => {
-    setQuotations((current) =>
-      current.map((quotation) =>
-        quotation.id === id ? { ...quotation, status } : quotation
-      )
-    );
+  function openSubmitForm(rfq) {
+    setEditingQuotation(null);
+    setSelectedRfqId(rfq._id);
+    setForm({
+      unitPrice: "",
+      totalPrice: "",
+      deliveryDays: "",
+      notes: "",
+    });
+    setError("");
+  }
 
-    setSelectedQuotation((current) =>
-      current?.id === id ? { ...current, status } : current
-    );
+  function openEditForm(quotation) {
+    setEditingQuotation(quotation);
+    setSelectedRfqId(quotation.rfq?._id || "");
+    setForm({
+      unitPrice: quotation.unitPrice || "",
+      totalPrice: quotation.totalPrice || "",
+      deliveryDays: quotation.deliveryDays || "",
+      notes: quotation.notes || "",
+    });
+    setError("");
+  }
 
-    setMessage(`Quotation ${status.toLowerCase()} successfully.`);
-  };
-
-  const submitQuotation = (event) => {
+  async function handleSubmit(event) {
     event.preventDefault();
 
     if (
-      !form.amount ||
-      Number(form.amount) <= 0 ||
-      !form.delivery ||
-      !form.validUntil
+      Number(form.unitPrice) <= 0 ||
+      Number(form.totalPrice) <= 0 ||
+      Number(form.deliveryDays) < 1
     ) {
-      setMessage("Please complete all required quotation fields.");
+      setError("Enter valid prices and delivery days.");
       return;
     }
 
-    const newQuotation = {
-      id: `QUO-2026-${String(quotations.length + 1).padStart(3, "0")}`,
-      rfq: selectedRfq.id,
-      title: selectedRfq.title,
-      vendor: user?.name || "My Vendor Account",
-      vendorEmail: user?.email || "",
-      amount: Number(form.amount),
-      delivery: form.delivery,
-      submitted: new Date().toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }),
-      validUntil: form.validUntil,
-      status: "Pending",
-      notes: form.notes,
-    };
+    try {
+      setSaving(true);
+      setError("");
 
-    setQuotations((current) => [newQuotation, ...current]);
-    setSelectedRfq(null);
-    setForm({
-      amount: "",
-      delivery: "",
-      validUntil: "",
-      notes: "",
-    });
-    setMessage("Your quotation has been submitted successfully.");
-  };
+      const payload = {
+        unitPrice: Number(form.unitPrice),
+        totalPrice: Number(form.totalPrice),
+        deliveryDays: Number(form.deliveryDays),
+        notes: form.notes,
+      };
 
-  const pendingCount = quotations.filter(
-    (item) => item.status === "Pending"
-  ).length;
+      if (editingQuotation) {
+        await apiRequest(
+          `/quotations/${editingQuotation._id}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          }
+        );
 
-  const approvedCount = quotations.filter(
-    (item) => item.status === "Approved"
-  ).length;
+        setMessage("Quotation updated successfully.");
+      } else {
+        await apiRequest(
+          `/quotations/rfq/${selectedRfqId}`,
+          {
+            method: "POST",
+            body: JSON.stringify(payload),
+          }
+        );
 
-  const rejectedCount = quotations.filter(
-    (item) => item.status === "Rejected"
-  ).length;
+        setMessage("Quotation submitted successfully.");
+      }
 
-  const totalValue = quotations.reduce(
-    (total, item) => total + item.amount,
-    0
+      setSelectedRfqId("");
+      setEditingQuotation(null);
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function compareRfq(rfqId) {
+    if (!rfqId) {
+      setComparison([]);
+      return;
+    }
+
+    try {
+      setError("");
+      setSelectedRfqId(rfqId);
+
+      const data = await apiRequest(
+        `/quotations/rfq/${rfqId}/compare`
+      );
+
+      setComparison(data.quotations || []);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function selectQuotation(quotationId) {
+    if (!selectedRfqId) return;
+
+    const confirmed = window.confirm(
+      "Are you sure you want to select this quotation?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setError("");
+
+      await apiRequest(
+        `/quotations/rfq/${selectedRfqId}/select/${quotationId}`,
+        { method: "PATCH" }
+      );
+
+      setMessage("Quotation selected successfully.");
+      setComparison([]);
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const selectedRfq = rfqs.find(
+    (rfq) => rfq._id === selectedRfqId
   );
+
+  const lowestPrice =
+    comparison.length > 0
+      ? Math.min(...comparison.map((q) => Number(q.totalPrice)))
+      : null;
+
+  if (loading) {
+    return <div className="q-page">Loading quotations...</div>;
+  }
 
   return (
     <div className="vb-page q-page">
@@ -240,64 +293,230 @@ export default function Quotations() {
           <h1>{isVendor ? "My Quotations" : "Quotations"}</h1>
           <p>
             {isVendor
-              ? "View invited requests and submit your supplier quotations."
-              : "Review, compare and manage supplier quotations."}
+              ? "View assigned RFQs and submit your quotations."
+              : "Review and compare quotations submitted by vendors."}
           </p>
         </div>
+
+        <button
+          className="q-secondary-button"
+          onClick={loadData}
+          type="button"
+        >
+          <RefreshCw size={16} /> Refresh
+        </button>
       </section>
 
       {message && (
         <div className="q-message">
           <span>{message}</span>
-          <button onClick={() => setMessage("")} aria-label="Dismiss message">
-            <X size={17} />
+          <button onClick={() => setMessage("")} type="button">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="q-message" style={{ color: "#c0392b" }}>
+          {error}
+          <button onClick={() => setError("")} type="button">
+            <X size={16} />
           </button>
         </div>
       )}
 
       {isVendor ? (
-        <VendorQuotationView
-          quotations={quotations.filter(
-            (item) => item.vendorEmail === user?.email
-          )}
-          onSelectRfq={setSelectedRfq}
-        />
+        <>
+          <section className="q-panel">
+            <div className="q-panel-heading">
+              <div>
+                <h2>Assigned RFQs</h2>
+                <p>
+                  Only requests assigned to your vendor account are shown.
+                </p>
+              </div>
+              <span className="q-count">
+                {openRfqs.length} available
+              </span>
+            </div>
+
+            <div className="q-rfq-grid">
+              {openRfqs.map((rfq) => (
+                <article className="q-rfq-card" key={rfq._id}>
+                  <div className="q-rfq-card-top">
+                    <span className="q-rfq-icon">
+                      <FileText size={20} />
+                    </span>
+                    <span className="q-open-label">Open RFQ</span>
+                  </div>
+
+                  <small>{rfq.rfqNumber}</small>
+                  <h3>{rfq.title}</h3>
+                  <p>{rfq.description}</p>
+
+                  <div className="q-rfq-meta">
+                    <span>
+                      <Clock size={15} />
+                      Deadline: {dateText(rfq.deadline)}
+                    </span>
+                  </div>
+
+                  {rfq.items?.map((item) => (
+                    <p key={item._id}>
+                      {item.productName} — Qty: {item.quantity} {item.unit}
+                    </p>
+                  ))}
+
+                  <button
+                    className="q-primary-button q-submit-button"
+                    onClick={() => openSubmitForm(rfq)}
+                    type="button"
+                  >
+                    <Send size={16} /> Submit Quotation
+                  </button>
+                </article>
+              ))}
+
+              {openRfqs.length === 0 && (
+                <div className="q-empty">
+                  <FileText size={30} />
+                  <strong>No new assigned RFQs</strong>
+                  <span>
+                    New RFQs assigned to your vendor account will appear here.
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="q-panel">
+            <div className="q-panel-heading">
+              <div>
+                <h2>My Submitted Quotations</h2>
+                <p>Track quotations submitted by your vendor account.</p>
+              </div>
+            </div>
+
+            <div className="q-table-wrap">
+              <table className="q-table">
+                <thead>
+                  <tr>
+                    <th>RFQ</th>
+                    <th>Total Price</th>
+                    <th>Delivery</th>
+                    <th>Submitted</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {myQuotations.map((q) => (
+                    <tr key={q._id}>
+                      <td>
+                        <strong>{q.rfq?.rfqNumber || "—"}</strong>
+                        <small>{q.rfq?.title}</small>
+                      </td>
+                      <td className="q-amount">
+                        {money(q.totalPrice)}
+                      </td>
+                      <td>{q.deliveryDays} days</td>
+                      <td>{dateText(q.submittedAt)}</td>
+                      <td><StatusBadge status={q.status} /></td>
+                      <td>
+                        {q.status === "Submitted" &&
+                          q.rfq?.status === "Published" &&
+                          new Date(q.rfq?.deadline) > new Date() && (
+                            <button
+                              className="q-secondary-button"
+                              onClick={() => openEditForm(q)}
+                              type="button"
+                            >
+                              Edit
+                            </button>
+                          )}
+                      </td>
+                    </tr>
+                  ))}
+
+                  {myQuotations.length === 0 && (
+                    <tr>
+                      <td colSpan="6">
+                        <div className="q-empty">
+                          <strong>No quotations submitted yet.</strong>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       ) : (
         <>
           <section className="q-stat-grid">
-            <StatCard
-              icon={FileText}
-              label="Total Quotations"
-              value={quotations.length}
-              tone="blue"
-            />
-            <StatCard
-              icon={Clock}
-              label="Pending Review"
-              value={pendingCount}
-              tone="orange"
-            />
-            <StatCard
-              icon={CheckCircle2}
-              label="Approved"
-              value={approvedCount}
-              tone="green"
-            />
-            <StatCard
-              icon={IndianRupee}
-              label="Total Quotation Value"
-              value={formatCurrency(totalValue)}
-              tone="purple"
-            />
+            <article className="q-stat-card">
+              <div className="q-stat-icon blue">
+                <FileText size={21} />
+              </div>
+              <div>
+                <span>Total Quotations</span>
+                <strong>{quotations.length}</strong>
+              </div>
+            </article>
+
+            <article className="q-stat-card">
+              <div className="q-stat-icon orange">
+                <Clock size={21} />
+              </div>
+              <div>
+                <span>Submitted</span>
+                <strong>
+                  {quotations.filter((q) => q.status === "Submitted").length}
+                </strong>
+              </div>
+            </article>
+
+            <article className="q-stat-card">
+              <div className="q-stat-icon green">
+                <CheckCircle2 size={21} />
+              </div>
+              <div>
+                <span>Selected</span>
+                <strong>
+                  {quotations.filter((q) => q.status === "Selected").length}
+                </strong>
+              </div>
+            </article>
+
+            <article className="q-stat-card">
+              <div className="q-stat-icon purple">
+                <IndianRupee size={21} />
+              </div>
+              <div>
+                <span>Total Value</span>
+                <strong>
+                  {money(
+                    quotations.reduce(
+                      (sum, q) => sum + Number(q.totalPrice || 0),
+                      0
+                    )
+                  )}
+                </strong>
+              </div>
+            </article>
           </section>
 
           <section className="q-panel">
             <div className="q-panel-heading">
               <div>
                 <h2>Supplier Quotations</h2>
-                <p>Review and manage quotations received from vendors.</p>
+                <p>Actual quotations retrieved from the database.</p>
               </div>
-              <span className="q-count">{quotations.length} records</span>
+              <span className="q-count">
+                {filteredQuotations.length} records
+              </span>
             </div>
 
             <div className="q-toolbar">
@@ -306,121 +525,43 @@ export default function Quotations() {
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search quotation, RFQ or vendor..."
+                  placeholder="Search RFQ or vendor..."
                 />
               </div>
-
-              <div className="q-filter">
-                <Filter size={17} />
-                <select
-                  value={statusFilter}
-                  onChange={(event) => setStatusFilter(event.target.value)}
-                >
-                  <option value="All">All statuses</option>
-                  <option value="Pending">Pending</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Rejected">Rejected</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="q-tabs">
-              {["All", "Pending", "Approved", "Rejected"].map((tab) => (
-                <button
-                  key={tab}
-                  className={activeTab === tab ? "active" : ""}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {tab}
-                  {tab === "Pending" && (
-                    <span>{pendingCount}</span>
-                  )}
-                </button>
-              ))}
             </div>
 
             <div className="q-table-wrap">
               <table className="q-table">
                 <thead>
                   <tr>
-                    <th>Quotation ID</th>
-                    <th>RFQ / Project</th>
+                    <th>RFQ</th>
                     <th>Vendor</th>
-                    <th>Amount</th>
-                    <th>Submitted</th>
+                    <th>Unit Price</th>
+                    <th>Total Price</th>
+                    <th>Delivery</th>
                     <th>Status</th>
-                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredQuotations.map((quotation) => (
-                    <tr key={quotation.id}>
+                  {filteredQuotations.map((q) => (
+                    <tr key={q._id}>
                       <td>
-                        <strong>{quotation.id}</strong>
+                        <strong>{q.rfq?.rfqNumber || "—"}</strong>
+                        <small>{q.rfq?.title}</small>
                       </td>
-                      <td>
-                        <strong>{quotation.rfq}</strong>
-                        <small>{quotation.title}</small>
-                      </td>
-                      <td>
-                        <div className="q-vendor-cell">
-                          <span className="q-vendor-icon">
-                            <Building2 size={17} />
-                          </span>
-                          <span>{quotation.vendor}</span>
-                        </div>
-                      </td>
-                      <td className="q-amount">
-                        {formatCurrency(quotation.amount)}
-                      </td>
-                      <td>{quotation.submitted}</td>
-                      <td>
-                        <StatusBadge status={quotation.status} />
-                      </td>
-                      <td>
-                        <div className="q-actions">
-                          <button
-                            className="q-icon-button"
-                            title="View quotation"
-                            onClick={() => setSelectedQuotation(quotation)}
-                          >
-                            <Eye size={17} />
-                          </button>
-
-                          {quotation.status === "Pending" && (
-                            <>
-                              <button
-                                className="q-icon-button q-approve"
-                                title="Approve quotation"
-                                onClick={() =>
-                                  updateStatus(quotation.id, "Approved")
-                                }
-                              >
-                                <Check size={17} />
-                              </button>
-                              <button
-                                className="q-icon-button q-reject"
-                                title="Reject quotation"
-                                onClick={() =>
-                                  updateStatus(quotation.id, "Rejected")
-                                }
-                              >
-                                <X size={17} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
+                      <td>{q.vendor?.name || q.vendor?.email || "Vendor"}</td>
+                      <td>{money(q.unitPrice)}</td>
+                      <td className="q-amount">{money(q.totalPrice)}</td>
+                      <td>{q.deliveryDays} days</td>
+                      <td><StatusBadge status={q.status} /></td>
                     </tr>
                   ))}
 
                   {filteredQuotations.length === 0 && (
                     <tr>
-                      <td colSpan="7">
+                      <td colSpan="6">
                         <div className="q-empty">
-                          <FileText size={32} />
-                          <strong>No quotations found</strong>
-                          <span>Try changing your search or filters.</span>
+                          <strong>No quotations received yet.</strong>
                         </div>
                       </td>
                     </tr>
@@ -428,21 +569,105 @@ export default function Quotations() {
                 </tbody>
               </table>
             </div>
+          </section>
 
-            <div className="q-table-footer">
-              Showing {filteredQuotations.length} of {quotations.length} quotations
-              <span>
-                <XCircle size={15} /> {rejectedCount} rejected
-              </span>
+          <section className="q-panel">
+            <div className="q-panel-heading">
+              <div>
+                <h2>Compare Quotations</h2>
+                <p>Select an RFQ to compare vendor prices and delivery time.</p>
+              </div>
             </div>
+
+            <div className="q-toolbar">
+              <select
+                className="q-filter"
+                value={selectedRfqId}
+                onChange={(event) => compareRfq(event.target.value)}
+              >
+                <option value="">Select an RFQ</option>
+                {rfqs.map((rfq) => (
+                  <option key={rfq._id} value={rfq._id}>
+                    {rfq.rfqNumber} — {rfq.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {selectedRfq && (
+              <div style={{ padding: "0 24px 15px" }}>
+                **{selectedRfq.title}**
+              </div>
+            )}
+
+            {comparison.length > 0 && (
+              <div className="q-table-wrap">
+                <table className="q-table">
+                  <thead>
+                    <tr>
+                      <th>Vendor</th>
+                      <th>Unit Price</th>
+                      <th>Total Price</th>
+                      <th>Delivery Days</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {comparison.map((q) => (
+                      <tr
+                        key={q._id}
+                        style={{
+                          background:
+                            Number(q.totalPrice) === lowestPrice
+                              ? "#eaf8ef"
+                              : "transparent",
+                        }}
+                      >
+                        <td>
+                          <strong>{q.vendor?.name || "Vendor"}</strong>
+                          <small>{q.vendor?.email}</small>
+                        </td>
+                        <td>{money(q.unitPrice)}</td>
+                        <td className="q-amount">
+                          {money(q.totalPrice)}
+                          {Number(q.totalPrice) === lowestPrice && (
+                            <small>Lowest price</small>
+                          )}
+                        </td>
+                        <td>{q.deliveryDays} days</td>
+                        <td><StatusBadge status={q.status} /></td>
+                        <td>
+                          {q.status === "Submitted" && (
+                            <button
+                              className="q-primary-button"
+                              onClick={() => selectQuotation(q._id)}
+                              type="button"
+                            >
+                              Select
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {selectedRfqId && comparison.length === 0 && (
+              <div className="q-empty">
+                <strong>No submitted quotations for this RFQ.</strong>
+              </div>
+            )}
           </section>
         </>
       )}
 
-      {selectedQuotation && (
+      {selectedRfqId && isVendor && (
         <div
           className="q-modal-backdrop"
-          onClick={() => setSelectedQuotation(null)}
+          onClick={() => setSelectedRfqId("")}
         >
           <section
             className="q-modal"
@@ -450,144 +675,75 @@ export default function Quotations() {
           >
             <div className="q-modal-header">
               <div>
-                <span className="vb-eyebrow">QUOTATION DETAILS</span>
-                <h2>{selectedQuotation.id}</h2>
+                <span className="vb-eyebrow">
+                  {editingQuotation ? "EDIT QUOTATION" : "SUBMIT QUOTATION"}
+                </span>
+                <h2>
+                  {rfqs.find((rfq) => rfq._id === selectedRfqId)?.title ||
+                    "Your Quotation"}
+                </h2>
               </div>
               <button
                 className="q-icon-button"
-                onClick={() => setSelectedQuotation(null)}
-                aria-label="Close"
+                onClick={() => setSelectedRfqId("")}
+                type="button"
               >
-                <X size={20} />
+                <X size={18} />
               </button>
             </div>
 
-            <div className="q-detail-grid">
-              <Detail label="RFQ Number" value={selectedQuotation.rfq} />
-              <Detail label="Project" value={selectedQuotation.title} />
-              <Detail label="Vendor" value={selectedQuotation.vendor} />
-              <Detail label="Vendor Email" value={selectedQuotation.vendorEmail} />
-              <Detail
-                label="Quotation Amount"
-                value={formatCurrency(selectedQuotation.amount)}
-              />
-              <Detail label="Delivery Time" value={selectedQuotation.delivery} />
-              <Detail label="Submitted Date" value={selectedQuotation.submitted} />
-              <Detail label="Valid Until" value={selectedQuotation.validUntil} />
-            </div>
-
-            <div className="q-notes">
-              <strong>Vendor Proposal</strong>
-              <p>{selectedQuotation.notes || "No additional notes provided."}</p>
-            </div>
-
-            <div className="q-modal-footer">
-              <StatusBadge status={selectedQuotation.status} />
-              {selectedQuotation.status === "Pending" && (
-                <div className="q-modal-actions">
-                  <button
-                    className="q-secondary-button"
-                    onClick={() =>
-                      updateStatus(selectedQuotation.id, "Rejected")
-                    }
-                  >
-                    Reject
-                  </button>
-                  <button
-                    className="q-primary-button"
-                    onClick={() =>
-                      updateStatus(selectedQuotation.id, "Approved")
-                    }
-                  >
-                    <Check size={17} /> Approve
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {selectedRfq && (
-        <div className="q-modal-backdrop" onClick={() => setSelectedRfq(null)}>
-          <section className="q-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="q-modal-header">
-              <div>
-                <span className="vb-eyebrow">SUBMIT YOUR PROPOSAL</span>
-                <h2>{selectedRfq.title}</h2>
-                <p>{selectedRfq.id}</p>
-              </div>
-              <button
-                className="q-icon-button"
-                onClick={() => setSelectedRfq(null)}
-                aria-label="Close"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="q-rfq-summary">
-              <p>{selectedRfq.description}</p>
-              <span>
-                <CalendarDays size={15} /> Deadline: {selectedRfq.deadline}
-              </span>
-              <span>
-                <Building2 size={15} /> Delivery: {selectedRfq.deliveryLocation}
-              </span>
-              <span>
-                <IndianRupee size={15} /> Indicative budget:{" "}
-                {formatCurrency(selectedRfq.budget)}
-              </span>
-            </div>
-
-            <form className="q-form" onSubmit={submitQuotation}>
+            <form className="q-form" onSubmit={handleSubmit}>
               <label>
-                Quotation amount (₹) *
+                Unit Price (₹) *
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={form.unitPrice}
+                  onChange={(e) =>
+                    setForm({ ...form, unitPrice: e.target.value })
+                  }
+                />
+              </label>
+
+              <label>
+                Total Price (₹) *
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={form.totalPrice}
+                  onChange={(e) =>
+                    setForm({ ...form, totalPrice: e.target.value })
+                  }
+                />
+              </label>
+
+              <label>
+                Delivery Days *
                 <input
                   type="number"
                   min="1"
+                  step="1"
                   required
-                  value={form.amount}
-                  onChange={(event) =>
-                    setForm({ ...form, amount: event.target.value })
-                  }
-                  placeholder="Enter your total quotation amount"
-                />
-              </label>
-
-              <label>
-                Estimated delivery time *
-                <input
-                  required
-                  value={form.delivery}
-                  onChange={(event) =>
-                    setForm({ ...form, delivery: event.target.value })
-                  }
-                  placeholder="Example: 15 days"
-                />
-              </label>
-
-              <label>
-                Quotation valid until *
-                <input
-                  type="date"
-                  required
-                  value={form.validUntil}
-                  onChange={(event) =>
-                    setForm({ ...form, validUntil: event.target.value })
+                  value={form.deliveryDays}
+                  onChange={(e) =>
+                    setForm({ ...form, deliveryDays: e.target.value })
                   }
                 />
               </label>
 
               <label>
-                Proposal / Additional details
+                Additional Notes
                 <textarea
                   rows="4"
                   value={form.notes}
-                  onChange={(event) =>
-                    setForm({ ...form, notes: event.target.value })
+                  onChange={(e) =>
+                    setForm({ ...form, notes: e.target.value })
                   }
-                  placeholder="Describe your products, warranty, payment terms..."
+                  placeholder="Warranty, payment terms, product details..."
                 />
               </label>
 
@@ -595,12 +751,22 @@ export default function Quotations() {
                 <button
                   type="button"
                   className="q-secondary-button"
-                  onClick={() => setSelectedRfq(null)}
+                  onClick={() => setSelectedRfqId("")}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="q-primary-button">
-                  <Send size={17} /> Submit Quotation
+
+                <button
+                  type="submit"
+                  className="q-primary-button"
+                  disabled={saving}
+                >
+                  <Send size={16} />
+                  {saving
+                    ? "Saving..."
+                    : editingQuotation
+                    ? "Update Quotation"
+                    : "Submit Quotation"}
                 </button>
               </div>
             </form>
@@ -608,124 +774,5 @@ export default function Quotations() {
         </div>
       )}
     </div>
-  );
-}
-
-function StatCard({ icon: Icon, label, value, tone }) {
-  return (
-    <article className="q-stat-card">
-      <div className={`q-stat-icon ${tone}`}>
-        <Icon size={21} />
-      </div>
-      <div>
-        <span>{label}</span>
-        <strong>{value}</strong>
-      </div>
-    </article>
-  );
-}
-
-function Detail({ label, value }) {
-  return (
-    <div className="q-detail">
-      <span>{label}</span>
-      <strong>{value || "—"}</strong>
-    </div>
-  );
-}
-
-function VendorQuotationView({ quotations, onSelectRfq }) {
-  return (
-    <>
-      <section className="q-panel q-invited-panel">
-        <div className="q-panel-heading">
-          <div>
-            <h2>Invited Requests for Quotation</h2>
-            <p>Only RFQs assigned to your vendor account are shown here.</p>
-          </div>
-          <span className="q-count">{invitedRfqs.length} invitations</span>
-        </div>
-
-        <div className="q-rfq-grid">
-          {invitedRfqs.map((rfq) => (
-            <article className="q-rfq-card" key={rfq.id}>
-              <div className="q-rfq-card-top">
-                <span className="q-rfq-icon">
-                  <PackageCheck size={21} />
-                </span>
-                <span className="q-open-label">Invitation received</span>
-              </div>
-              <small>{rfq.id}</small>
-              <h3>{rfq.title}</h3>
-              <p>{rfq.description}</p>
-
-              <div className="q-rfq-meta">
-                <span>
-                  <CalendarDays size={15} /> Deadline: {rfq.deadline}
-                </span>
-                <span>
-                  <Building2 size={15} /> {rfq.deliveryLocation}
-                </span>
-                <span>
-                  <IndianRupee size={15} /> Budget: {formatCurrency(rfq.budget)}
-                </span>
-              </div>
-
-              <button
-                className="q-primary-button q-submit-button"
-                onClick={() => onSelectRfq(rfq)}
-              >
-                <Send size={16} /> Submit Quotation
-              </button>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className="q-panel">
-        <div className="q-panel-heading">
-          <div>
-            <h2>My Submitted Quotations</h2>
-            <p>Track the quotations you have submitted.</p>
-          </div>
-        </div>
-
-        <div className="q-table-wrap">
-          <table className="q-table">
-            <thead>
-              <tr>
-                <th>Quotation ID</th>
-                <th>RFQ</th>
-                <th>Amount</th>
-                <th>Submitted</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {quotations.map((quotation) => (
-                <tr key={quotation.id}>
-                  <td><strong>{quotation.id}</strong></td>
-                  <td>{quotation.rfq}</td>
-                  <td className="q-amount">{formatCurrency(quotation.amount)}</td>
-                  <td>{quotation.submitted}</td>
-                  <td><StatusBadge status={quotation.status} /></td>
-                </tr>
-              ))}
-              {quotations.length === 0 && (
-                <tr>
-                  <td colSpan="5">
-                    <div className="q-empty">
-                      <FileText size={32} />
-                      <strong>You haven't submitted any quotations yet</strong>
-                      <span>Choose an invitation above to submit your first quotation.</span>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </>
   );
 }

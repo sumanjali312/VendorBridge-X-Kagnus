@@ -7,6 +7,8 @@ import cookieParser from "cookie-parser";
 import connectDB from "./config/db.js";
 import authRoutes from "./routes/auth.js";
 import vendorRoutes from "./routes/vendors.js";
+import rfqRoutes from "./routes/rfqs.js";
+import quotationRoutes from "./routes/quotations.js";
 
 dotenv.config();
 
@@ -28,6 +30,8 @@ app.get("/", (request, response) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/vendors", vendorRoutes);
+app.use("/api/rfqs", rfqRoutes);
+app.use("/api/quotations", quotationRoutes);
 
 app.use((request, response) => {
   response.status(404).json({

@@ -16,8 +16,14 @@ import {
   Settings,
 } from "lucide-react";
 
-import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useState, useEffect } from "react";
+import {
+  NavLink,
+  Outlet,
+  useNavigate,
+  useLocation
+} from "react-router-dom";
+
 import { useAuth } from "../context/AuthContext.jsx";
 import "../styles/app-dashboard.css";
 
@@ -35,11 +41,35 @@ const navigation = [
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
+
   const navigate = useNavigate();
+  const location = useLocation();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const isAdmin = user?.role === "Admin";
-  const dashboardPath = isAdmin ? "/admin/dashboard" : "/dashboard";
+  const isVendor = user?.role === "Vendor";
+
+  const dashboardPath = isAdmin
+    ? "/admin/dashboard"
+    : "/dashboard";
+
+  // Vendor accounts only see their own workspace.
+  const visibleNavigation = isVendor
+    ? navigation.filter(item =>
+        ["Dashboard", "RFQs", "Quotations"].includes(item.label)
+      )
+    : navigation;
+
+  // Redirect vendors away from Vendor Management.
+  useEffect(() => {
+    if (
+      isVendor &&
+      location.pathname.startsWith("/vendors")
+    ) {
+      navigate("/rfqs", { replace: true });
+    }
+  }, [isVendor, location.pathname, navigate]);
 
   async function handleLogout() {
     try {
@@ -56,6 +86,7 @@ export default function DashboardLayout() {
 
   return (
     <div className="vb-shell">
+
       {sidebarOpen && (
         <button
           className="vb-sidebar-overlay"
@@ -65,19 +96,23 @@ export default function DashboardLayout() {
       )}
 
       <aside className={`vb-sidebar ${sidebarOpen ? "vb-sidebar-open" : ""}`}>
+
         <NavLink
           to={dashboardPath}
           className="vb-brand"
           onClick={closeSidebar}
         >
           <span className="vb-brand-icon">V</span>
+
           <span>
             <strong>VendorBridge</strong>
             <small>PROCUREMENT ERP</small>
           </span>
         </NavLink>
 
-        <div className="vb-sidebar-section">WORKSPACE</div>
+        <div className="vb-sidebar-section">
+          WORKSPACE
+        </div>
 
         {isAdmin && (
           <NavLink
@@ -93,7 +128,8 @@ export default function DashboardLayout() {
         )}
 
         <nav className="vb-navigation">
-          {navigation.map(({ label, path, icon: Icon }) => (
+
+          {visibleNavigation.map(({ label, path, icon: Icon }) => (
             <NavLink
               key={path}
               to={path}
@@ -104,17 +140,14 @@ export default function DashboardLayout() {
               }
             >
               <Icon size={19} />
-              <span>{label}</span>
+              <span>{isVendor && label === "RFQs" ? "My RFQs" : label}</span>
             </NavLink>
           ))}
+
         </nav>
 
         {isAdmin && (
           <>
-            <div className="vb-sidebar-section vb-admin-section">
-              
-            </div>
-
             <NavLink
               to="/admin/users"
               onClick={closeSidebar}
@@ -140,6 +173,7 @@ export default function DashboardLayout() {
         )}
 
         <div className="vb-sidebar-bottom">
+
           <div className="vb-user-profile">
             <div className="vb-user-avatar">
               {(user?.name || user?.email || "U")
@@ -153,15 +187,21 @@ export default function DashboardLayout() {
             </div>
           </div>
 
-          <button className="vb-logout" onClick={handleLogout}>
+          <button
+            className="vb-logout"
+            onClick={handleLogout}
+          >
             <LogOut size={18} />
             <span>Sign out</span>
           </button>
+
         </div>
       </aside>
 
       <div className="vb-main">
+
         <header className="vb-topbar">
+
           <button
             className="vb-mobile-menu"
             onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -173,14 +213,23 @@ export default function DashboardLayout() {
           <div className="vb-breadcrumb">
             <span>VendorBridge</span>
             <span>/</span>
-            <strong>{isAdmin ? "Administration" : "Workspace"}</strong>
+            <strong>
+              {isAdmin
+                ? "Administration"
+                : isVendor
+                ? "Vendor Workspace"
+                : "Workspace"}
+            </strong>
           </div>
 
           <div className="vb-topbar-user">
             <span className="vb-status-dot" />
             <span>{user?.name || user?.email}</span>
-            <span className="vb-role-badge">{user?.role}</span>
+            <span className="vb-role-badge">
+              {user?.role}
+            </span>
           </div>
+
         </header>
 
         <main className="vb-content">
@@ -191,6 +240,7 @@ export default function DashboardLayout() {
           VendorBridge Procurement Management System
           <span>© 2026 VendorBridge</span>
         </footer>
+
       </div>
     </div>
   );
