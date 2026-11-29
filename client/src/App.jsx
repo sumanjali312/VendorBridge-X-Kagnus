@@ -29,7 +29,7 @@ import PurchaseOrders from "./pages/PurchaseOrders.jsx";
 import Invoices from "./pages/Invoices.jsx";
 import Reports from "./pages/Reports.jsx";
 import ActivityLogs from "./pages/ActivityLogs.jsx";
-import UserManagement from "./pages/serManagement.jsx";
+import UserManagement from "./pages/UserManagement.jsx";
 import AdminSettings from "./pages/AdminSettings.jsx";
 
 function getDashboardPath(user) {

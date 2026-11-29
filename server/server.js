@@ -9,6 +9,10 @@ import authRoutes from "./routes/auth.js";
 import vendorRoutes from "./routes/vendors.js";
 import rfqRoutes from "./routes/rfqs.js";
 import quotationRoutes from "./routes/quotations.js";
+import approvalRoutes from "./routes/approvals.js";
+import purchaseOrderRoutes from "./routes/purchaseOrders.js";
+import invoiceRoutes from "./routes/invoices.js";
+import activityLogRoutes from "./routes/activityLogs.js";
 
 dotenv.config();
 
@@ -32,6 +36,10 @@ app.use("/api/auth", authRoutes);
 app.use("/api/vendors", vendorRoutes);
 app.use("/api/rfqs", rfqRoutes);
 app.use("/api/quotations", quotationRoutes);
+app.use("/api/approvals", approvalRoutes);
+app.use("/api/purchase-orders", purchaseOrderRoutes);
+app.use("/api/invoices", invoiceRoutes);
+app.use("/api/activity-logs", activityLogRoutes);
 
 app.use((request, response) => {
   response.status(404).json({

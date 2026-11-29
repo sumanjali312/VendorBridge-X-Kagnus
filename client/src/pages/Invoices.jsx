@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search,
   Plus,
@@ -8,265 +9,391 @@ import {
   Clock,
   CheckCircle,
   AlertCircle,
-  Trash2,
+  RefreshCw,
+  CreditCard,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import "./Invoices.css";
 
-const initialInvoices = [
-  {
-    id: "INV-2026-001",
-    invoiceNumber: "MS-2026-101",
-    title: "Office Furniture Supply",
-    vendorName: "Modern Office Solutions",
-    vendorEmail: "vendor@example.com",
-    purchaseOrder: "PO-2026-001",
-    invoiceDate: "2026-11-01",
-    dueDate: "2026-11-15",
-    amount: 245000,
-    tax: 44100,
-    status: "Pending",
-    description: "Invoice for office chairs and tables.",
-    createdAt: "2026-11-01",
-  },
-  {
-    id: "INV-2026-002",
-    invoiceNumber: "TS-2026-205",
-    title: "Laptop Supply",
-    vendorName: "Tech Solutions India",
-    vendorEmail: "vendor@example.com",
-    purchaseOrder: "PO-2026-002",
-    invoiceDate: "2026-11-02",
-    dueDate: "2026-11-20",
-    amount: 480000,
-    tax: 86400,
-    status: "Paid",
-    description: "Invoice for business laptops.",
-    createdAt: "2026-11-02",
-  },
-  {
-    id: "INV-2026-003",
-    invoiceNumber: "CS-2026-310",
-    title: "Stationery Supply",
-    vendorName: "City Stationery",
-    vendorEmail: "vendor@example.com",
-    purchaseOrder: "PO-2026-003",
-    invoiceDate: "2026-10-20",
-    dueDate: "2026-10-30",
-    amount: 48000,
-    tax: 8640,
-    status: "Overdue",
-    description: "Invoice for stationery materials.",
-    createdAt: "2026-10-20",
-  },
-];
+const API_URL = "/api";
 
 const emptyForm = {
-  invoiceNumber: "",
-  title: "",
-  vendorName: "",
-  vendorEmail: "",
   purchaseOrder: "",
-  invoiceDate: "",
+  invoiceDate: new Date().toISOString().slice(0, 10),
   dueDate: "",
-  amount: "",
-  tax: "",
-  description: "",
+  notes: "",
 };
 
-const statuses = ["All", "Pending", "Paid", "Overdue", "Cancelled"];
+const statuses = [
+  "All",
+  "Draft",
+  "Issued",
+  "Partially Paid",
+  "Paid",
+  "Overdue",
+  "Cancelled",
+];
 
-function money(value) {
+async function apiRequest(endpoint, options = {}) {
+  const response = await fetch(`${API_URL}${endpoint}`, {
+    credentials: "include",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.message || `Request failed (${response.status})`);
+  }
+
+  return data;
+}
+
+function getArray(data, key) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.[key])) return data[key];
+  return [];
+}
+
+function getId(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  return value._id || value.id || "";
+}
+
+function getName(value, fallback = "—") {
+  if (!value) return fallback;
+  if (typeof value === "string") return value;
+  return value.name || value.companyName || value.email || fallback;
+}
+
+function money(value, currency = "INR") {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
-    currency: "INR",
+    currency,
     maximumFractionDigits: 2,
-  }).format(Number(value || 0));
+  }).format(Number(value) || 0);
 }
 
 function dateText(value) {
   if (!value) return "—";
 
-  return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
 }
 
-function invoiceTotal(invoice) {
-  return Number(invoice.amount || 0) + Number(invoice.tax || 0);
-}
-
 function statusClass(status) {
-  return `invoice-status invoice-status-${status
+  return `invoice-status invoice-status-${String(status || "unknown")
     .toLowerCase()
     .replaceAll(" ", "-")}`;
+}
+
+function getInvoiceTotal(invoice) {
+  return Number(invoice.totalAmount || 0);
+}
+
+function getVendorName(invoice) {
+  return getName(invoice.vendor, "Vendor");
+}
+
+function getPONumber(invoice) {
+  return invoice.purchaseOrder?.poNumber || "Purchase Order";
 }
 
 export default function Invoices() {
   const { user } = useAuth();
 
-  const [invoices, setInvoices] = useState(initialInvoices);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [showForm, setShowForm] = useState(false);
-  const [selectedInvoice, setSelectedInvoice] = useState(null);
-  const [form, setForm] = useState(emptyForm);
-  const [error, setError] = useState("");
+  const canCreate = ["Admin", "Procurement Officer", "Vendor"].includes(
+    user?.role
+  );
 
-  const isVendor = user?.role === "Vendor";
-  const canCreate = ["Admin", "Procurement Officer"].includes(user?.role);
   const canManage = ["Admin", "Procurement Officer"].includes(user?.role);
 
+  const [invoices, setInvoices] = useState([]);
+  const [purchaseOrders, setPurchaseOrders] = useState([]);
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [paymentSaving, setPaymentSaving] = useState(false);
+
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const [showForm, setShowForm] = useState(false);
+  const [selectedInvoice, setSelectedInvoice] = useState(null);
+
+  const [form, setForm] = useState(emptyForm);
+  const [paymentAmount, setPaymentAmount] = useState("");
+
+  // Load invoices and Purchase Orders from the backend
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const [invoiceData, poData] = await Promise.all([
+        apiRequest("/invoices"),
+        apiRequest("/purchase-orders"),
+      ]);
+
+      setInvoices(getArray(invoiceData, "invoices"));
+      setPurchaseOrders(getArray(poData, "purchaseOrders"));
+    } catch (err) {
+      setError(err.message || "Unable to load invoice data.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  // Purchase Orders that do not already have an invoice
+  const availableOrders = useMemo(() => {
+    const invoicedPOIds = new Set(
+      invoices.map((invoice) => getId(invoice.purchaseOrder))
+    );
+
+    return purchaseOrders.filter((order) => {
+      return (
+        order.status !== "Cancelled" &&
+        !invoicedPOIds.has(getId(order))
+      );
+    });
+  }, [purchaseOrders, invoices]);
+
+  // Search and status filtering
   const visibleInvoices = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
     return invoices.filter((invoice) => {
-      const matchesVendor =
-        !isVendor ||
-        invoice.vendorEmail?.toLowerCase() === user?.email?.toLowerCase();
-
-      const searchText = search.toLowerCase();
-
-      const matchesSearch = [
-        invoice.id,
+      const searchableText = [
         invoice.invoiceNumber,
-        invoice.title,
-        invoice.vendorName,
-        invoice.purchaseOrder,
+        getVendorName(invoice),
+        getPONumber(invoice),
+        invoice.status,
       ]
         .join(" ")
-        .toLowerCase()
-        .includes(searchText);
+        .toLowerCase();
+
+      const matchesSearch = searchableText.includes(query);
 
       const matchesStatus =
         statusFilter === "All" || invoice.status === statusFilter;
 
-      return matchesVendor && matchesSearch && matchesStatus;
+      return matchesSearch && matchesStatus;
     });
-  }, [invoices, search, statusFilter, isVendor, user]);
+  }, [invoices, search, statusFilter]);
 
+  // Dashboard statistics
   const stats = useMemo(() => {
-    const records = invoices.filter((invoice) => {
-      return (
-        !isVendor ||
-        invoice.vendorEmail?.toLowerCase() === user?.email?.toLowerCase()
-      );
-    });
-
     return {
-      total: records.length,
-      pending: records.filter((item) => item.status === "Pending").length,
-      paid: records.filter((item) => item.status === "Paid").length,
-      overdue: records.filter((item) => item.status === "Overdue").length,
+      total: invoices.length,
+      issued: invoices.filter((item) => item.status === "Issued").length,
+      partiallyPaid: invoices.filter(
+        (item) => item.status === "Partially Paid"
+      ).length,
+      paid: invoices.filter((item) => item.status === "Paid").length,
+      overdue: invoices.filter((item) => item.status === "Overdue").length,
+      outstanding: invoices.reduce(
+        (sum, item) => sum + Number(item.balanceAmount || 0),
+        0
+      ),
     };
-  }, [invoices, isVendor, user]);
+  }, [invoices]);
 
-  function updateForm(event) {
-    const { name, value } = event.target;
-    setForm((previous) => ({ ...previous, [name]: value }));
-  }
+  const selectedPO = purchaseOrders.find(
+    (order) => getId(order) === form.purchaseOrder
+  );
 
-  function createInvoice(event) {
+  // Create invoice from a Purchase Order
+  const createInvoice = async (event) => {
     event.preventDefault();
-    setError("");
 
-    if (
-      !form.invoiceNumber.trim() ||
-      !form.title.trim() ||
-      !form.vendorName.trim() ||
-      !form.vendorEmail.trim() ||
-      !form.invoiceDate ||
-      !form.dueDate ||
-      !form.amount
-    ) {
-      setError("Please complete all required fields.");
-      return;
+    if (saving) return;
+
+    try {
+      setSaving(true);
+      setError("");
+      setSuccess("");
+
+      if (!form.purchaseOrder) {
+        throw new Error("Please select a Purchase Order.");
+      }
+
+      if (!form.dueDate) {
+        throw new Error("Please select an invoice due date.");
+      }
+
+      if (new Date(form.dueDate) < new Date(form.invoiceDate)) {
+        throw new Error("Due date cannot be earlier than invoice date.");
+      }
+
+      const body = {
+        purchaseOrder: form.purchaseOrder,
+        invoiceDate: form.invoiceDate,
+        dueDate: form.dueDate,
+        notes: form.notes.trim(),
+      };
+
+      const data = await apiRequest("/invoices", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+
+      setSuccess(data.message || "Invoice created successfully.");
+      setForm(emptyForm);
+      setShowForm(false);
+
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Unable to create invoice.");
+    } finally {
+      setSaving(false);
     }
+  };
 
-    if (new Date(form.dueDate) < new Date(form.invoiceDate)) {
-      setError("Due date cannot be earlier than the invoice date.");
-      return;
+  // View full invoice details from the backend
+  const openInvoice = async (invoice) => {
+    setSelectedInvoice(invoice);
+    setPaymentAmount("");
+
+    try {
+      const data = await apiRequest(`/invoices/${getId(invoice)}`);
+      setSelectedInvoice(data.invoice || invoice);
+    } catch (err) {
+      setError(err.message || "Unable to load invoice details.");
     }
+  };
 
-    if (Number(form.amount) <= 0 || Number(form.tax || 0) < 0) {
-      setError("Enter a valid amount and tax.");
-      return;
+  // Record a payment through the backend
+  const recordPayment = async (event) => {
+    event.preventDefault();
+
+    if (!selectedInvoice || paymentSaving) return;
+
+    try {
+      setPaymentSaving(true);
+      setError("");
+      setSuccess("");
+
+      const amount = Number(paymentAmount);
+
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error("Enter a valid payment amount.");
+      }
+
+      if (amount > Number(selectedInvoice.balanceAmount || 0)) {
+        throw new Error("Payment cannot exceed the outstanding balance.");
+      }
+
+      const data = await apiRequest(
+        `/invoices/${getId(selectedInvoice)}/payment`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ paymentAmount: amount }),
+        }
+      );
+
+      setSelectedInvoice(data.invoice || selectedInvoice);
+      setPaymentAmount("");
+      setSuccess(data.message || "Payment recorded successfully.");
+
+      await loadData();
+
+      // Refresh selected invoice after reloading the list
+      const refreshed = await apiRequest(
+        `/invoices/${getId(selectedInvoice)}`
+      );
+
+      setSelectedInvoice(refreshed.invoice || selectedInvoice);
+    } catch (err) {
+      setError(err.message || "Unable to record payment.");
+    } finally {
+      setPaymentSaving(false);
     }
+  };
 
-    const duplicate = invoices.some(
-      (item) =>
-        item.invoiceNumber.toLowerCase() ===
-        form.invoiceNumber.trim().toLowerCase()
-    );
-
-    if (duplicate) {
-      setError("This invoice number already exists.");
-      return;
-    }
-
-    const newInvoice = {
-      ...form,
-      id: `INV-${Date.now()}`,
-      amount: Number(form.amount),
-      tax: Number(form.tax || 0),
-      status: "Pending",
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-
-    setInvoices((previous) => [newInvoice, ...previous]);
-    setForm(emptyForm);
+  const closeForm = () => {
+    if (saving) return;
     setShowForm(false);
-  }
-
-  function updateStatus(invoiceId, newStatus) {
-    setInvoices((previous) =>
-      previous.map((invoice) =>
-        invoice.id === invoiceId
-          ? { ...invoice, status: newStatus }
-          : invoice
-      )
-    );
-
-    setSelectedInvoice((previous) =>
-      previous?.id === invoiceId
-        ? { ...previous, status: newStatus }
-        : previous
-    );
-  }
-
-  function deleteInvoice(invoice) {
-    if (!window.confirm(`Delete invoice ${invoice.invoiceNumber}?`)) return;
-
-    setInvoices((previous) =>
-      previous.filter((item) => item.id !== invoice.id)
-    );
-    setSelectedInvoice(null);
-  }
+    setForm(emptyForm);
+  };
 
   return (
     <div className="invoices-page">
-      <div className="invoices-heading">
+      <header className="invoices-heading">
         <div>
           <p className="invoices-eyebrow">FINANCE WORKSPACE</p>
           <h1>Invoices</h1>
           <p>Manage vendor invoices and track payment status.</p>
         </div>
 
-        {canCreate && (
+        <div className="invoice-heading-actions">
           <button
-            className="invoice-primary-button"
-            onClick={() => {
-              setError("");
-              setShowForm(true);
-            }}
+            type="button"
+            className="invoice-secondary-button"
+            onClick={loadData}
+            disabled={loading}
           >
-            <Plus size={18} />
-            Create Invoice
+            <RefreshCw size={16} />
+            Refresh
           </button>
-        )}
-      </div>
 
-      <div className="invoice-stats">
+          {canCreate && (
+            <button
+              type="button"
+              className="invoice-primary-button"
+              onClick={() => {
+                setError("");
+                setSuccess("");
+                setForm(emptyForm);
+                setShowForm(true);
+              }}
+            >
+              <Plus size={18} />
+              Create Invoice
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && (
+        <div className="invoice-message invoice-error">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+          <button type="button" onClick={() => setError("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {success && (
+        <div className="invoice-message invoice-success">
+          <CheckCircle size={18} />
+          <span>{success}</span>
+          <button type="button" onClick={() => setSuccess("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <section className="invoice-stats">
         <div className="invoice-stat-card">
           <span className="invoice-stat-icon blue">
             <Receipt size={20} />
@@ -282,8 +409,18 @@ export default function Invoices() {
             <Clock size={20} />
           </span>
           <div>
-            <p>Pending</p>
-            <h2>{stats.pending}</h2>
+            <p>Issued</p>
+            <h2>{stats.issued}</h2>
+          </div>
+        </div>
+
+        <div className="invoice-stat-card">
+          <span className="invoice-stat-icon blue">
+            <CreditCard size={20} />
+          </span>
+          <div>
+            <p>Partially Paid</p>
+            <h2>{stats.partiallyPaid}</h2>
           </div>
         </div>
 
@@ -306,7 +443,12 @@ export default function Invoices() {
             <h2>{stats.overdue}</h2>
           </div>
         </div>
-      </div>
+      </section>
+
+      <section className="invoice-outstanding">
+        <span>Total Outstanding Balance</span>
+        <strong>{money(stats.outstanding)}</strong>
+      </section>
 
       <section className="invoice-panel">
         <div className="invoice-toolbar">
@@ -343,48 +485,58 @@ export default function Invoices() {
                 <th>Invoice Date</th>
                 <th>Due Date</th>
                 <th>Total Amount</th>
+                <th>Balance</th>
                 <th>Status</th>
                 <th>Action</th>
               </tr>
             </thead>
 
             <tbody>
-              {visibleInvoices.map((invoice) => (
-                <tr key={invoice.id}>
-                  <td>
-                    <strong>{invoice.invoiceNumber}</strong>
-                    <span className="invoice-subtext">{invoice.title}</span>
-                  </td>
-                  <td>{invoice.vendorName}</td>
-                  <td>{invoice.purchaseOrder || "—"}</td>
-                  <td>{dateText(invoice.invoiceDate)}</td>
-                  <td>{dateText(invoice.dueDate)}</td>
-                  <td className="invoice-amount">
-                    {money(invoiceTotal(invoice))}
-                  </td>
-                  <td>
-                    <span className={statusClass(invoice.status)}>
-                      {invoice.status}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      className="invoice-view-button"
-                      onClick={() => setSelectedInvoice(invoice)}
-                      title="View invoice"
-                    >
-                      <Eye size={17} />
-                    </button>
+              {loading ? (
+                <tr>
+                  <td colSpan="9" className="invoice-empty">
+                    Loading invoices...
                   </td>
                 </tr>
-              ))}
-
-              {visibleInvoices.length === 0 && (
+              ) : visibleInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="invoice-empty">
+                  <td colSpan="9" className="invoice-empty">
                     No invoices found.
                   </td>
                 </tr>
+              ) : (
+                visibleInvoices.map((invoice) => (
+                  <tr key={getId(invoice)}>
+                    <td>
+                      <strong>{invoice.invoiceNumber}</strong>
+                    </td>
+                    <td>{getVendorName(invoice)}</td>
+                    <td>{getPONumber(invoice)}</td>
+                    <td>{dateText(invoice.invoiceDate)}</td>
+                    <td>{dateText(invoice.dueDate)}</td>
+                    <td className="invoice-amount">
+                      {money(getInvoiceTotal(invoice), invoice.currency)}
+                    </td>
+                    <td>
+                      {money(invoice.balanceAmount, invoice.currency)}
+                    </td>
+                    <td>
+                      <span className={statusClass(invoice.status)}>
+                        {invoice.status}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="invoice-view-button"
+                        onClick={() => openInvoice(invoice)}
+                        title="View invoice"
+                      >
+                        <Eye size={17} />
+                      </button>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
@@ -392,23 +544,18 @@ export default function Invoices() {
       </section>
 
       {showForm && (
-        <div
-          className="invoice-modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setShowForm(false);
-            }
-          }}
-        >
+        <div className="invoice-modal-backdrop">
           <section className="invoice-modal">
             <div className="invoice-modal-heading">
               <div>
                 <h2>Create Invoice</h2>
-                <p>Enter the vendor invoice information.</p>
+                <p>Select a Purchase Order to generate its invoice.</p>
               </div>
+
               <button
+                type="button"
                 className="invoice-close-button"
-                onClick={() => setShowForm(false)}
+                onClick={closeForm}
                 aria-label="Close"
               >
                 <X size={20} />
@@ -416,69 +563,70 @@ export default function Invoices() {
             </div>
 
             <form onSubmit={createInvoice} className="invoice-form">
+              <label>
+                Purchase Order *
+                <select
+                  value={form.purchaseOrder}
+                  onChange={(event) =>
+                    setForm((previous) => ({
+                      ...previous,
+                      purchaseOrder: event.target.value,
+                    }))
+                  }
+                  required
+                >
+                  <option value="">Select Purchase Order</option>
+
+                  {availableOrders.map((order) => (
+                    <option key={getId(order)} value={getId(order)}>
+                      {order.poNumber} — {getName(order.vendor, "Vendor")} —{" "}
+                      {money(order.grandTotal, order.currency || "INR")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {availableOrders.length === 0 && (
+                <p className="invoice-form-hint">
+                  No eligible Purchase Orders are available. A PO may already
+                  have an invoice, or all your POs may be cancelled.
+                </p>
+              )}
+
+              {selectedPO && (
+                <div className="invoice-po-preview">
+                  <strong>Selected Purchase Order Details</strong>
+                  <p>PO: {selectedPO.poNumber}</p>
+                  <p>Vendor: {getName(selectedPO.vendor, "Vendor")}</p>
+                  <p>
+                    Subtotal:{" "}
+                    {money(selectedPO.subtotal, selectedPO.currency || "INR")}
+                  </p>
+                  <p>
+                    Tax:{" "}
+                    {money(selectedPO.taxAmount, selectedPO.currency || "INR")}
+                  </p>
+                  <p>
+                    Grand Total:{" "}
+                    <strong>
+                      {money(selectedPO.grandTotal, selectedPO.currency || "INR")}
+                    </strong>
+                  </p>
+                </div>
+              )}
+
               <div className="invoice-form-grid">
-                <label>
-                  Invoice Number *
-                  <input
-                    name="invoiceNumber"
-                    value={form.invoiceNumber}
-                    onChange={updateForm}
-                    placeholder="e.g. INV-2026-004"
-                    required
-                  />
-                </label>
-
-                <label>
-                  Invoice Title *
-                  <input
-                    name="title"
-                    value={form.title}
-                    onChange={updateForm}
-                    placeholder="Enter invoice title"
-                    required
-                  />
-                </label>
-
-                <label>
-                  Vendor Name *
-                  <input
-                    name="vendorName"
-                    value={form.vendorName}
-                    onChange={updateForm}
-                    placeholder="Vendor name"
-                    required
-                  />
-                </label>
-
-                <label>
-                  Vendor Email *
-                  <input
-                    type="email"
-                    name="vendorEmail"
-                    value={form.vendorEmail}
-                    onChange={updateForm}
-                    placeholder="vendor@example.com"
-                    required
-                  />
-                </label>
-
-                <label>
-                  Purchase Order Number
-                  <input
-                    name="purchaseOrder"
-                    value={form.purchaseOrder}
-                    onChange={updateForm}
-                    placeholder="e.g. PO-2026-001"
-                  />
-                </label>
-
                 <label>
                   Invoice Date *
                   <input
                     type="date"
-                    name="invoiceDate"
                     value={form.invoiceDate}
-                    onChange={updateForm}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        invoiceDate: event.target.value,
+                      }))
+                    }
                     required
                   />
                 </label>
@@ -487,64 +635,55 @@ export default function Invoices() {
                   Due Date *
                   <input
                     type="date"
-                    name="dueDate"
                     value={form.dueDate}
-                    onChange={updateForm}
+                    min={form.invoiceDate}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        dueDate: event.target.value,
+                      }))
+                    }
                     required
-                  />
-                </label>
-
-                <label>
-                  Amount before tax (₹) *
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    name="amount"
-                    value={form.amount}
-                    onChange={updateForm}
-                    placeholder="0.00"
-                    required
-                  />
-                </label>
-
-                <label>
-                  Tax (₹)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    name="tax"
-                    value={form.tax}
-                    onChange={updateForm}
-                    placeholder="0.00"
                   />
                 </label>
               </div>
 
               <label>
-                Description
+                Notes
                 <textarea
-                  name="description"
-                  value={form.description}
-                  onChange={updateForm}
-                  placeholder="Invoice details..."
                   rows="3"
+                  value={form.notes}
+                  onChange={(event) =>
+                    setForm((previous) => ({
+                      ...previous,
+                      notes: event.target.value,
+                    }))
+                  }
+                  placeholder="Enter invoice notes..."
                 />
               </label>
 
-              {error && <p className="invoice-form-error">{error}</p>}
+              <p className="invoice-form-hint">
+                Invoice number, vendor, subtotal, tax and total amount are
+                generated from the selected Purchase Order by your backend.
+              </p>
 
               <div className="invoice-form-actions">
                 <button
                   type="button"
                   className="invoice-secondary-button"
-                  onClick={() => setShowForm(false)}
+                  onClick={closeForm}
+                  disabled={saving}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="invoice-primary-button">
-                  Create Invoice
+
+                <button
+                  type="submit"
+                  className="invoice-primary-button"
+                  disabled={saving || availableOrders.length === 0}
+                >
+                  {saving ? "Creating..." : "Create Invoice"}
                 </button>
               </div>
             </form>
@@ -553,14 +692,7 @@ export default function Invoices() {
       )}
 
       {selectedInvoice && (
-        <div
-          className="invoice-modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setSelectedInvoice(null);
-            }
-          }}
-        >
+        <div className="invoice-modal-backdrop">
           <section className="invoice-modal">
             <div className="invoice-modal-heading">
               <div>
@@ -572,6 +704,7 @@ export default function Invoices() {
               </div>
 
               <button
+                type="button"
                 className="invoice-close-button"
                 onClick={() => setSelectedInvoice(null)}
                 aria-label="Close"
@@ -582,98 +715,112 @@ export default function Invoices() {
 
             <div className="invoice-details-grid">
               <div>
-                <span>Invoice Title</span>
-                <strong>{selectedInvoice.title}</strong>
-              </div>
-              <div>
                 <span>Vendor</span>
-                <strong>{selectedInvoice.vendorName}</strong>
+                <strong>{getVendorName(selectedInvoice)}</strong>
               </div>
-              <div>
-                <span>Vendor Email</span>
-                <strong>{selectedInvoice.vendorEmail}</strong>
-              </div>
+
               <div>
                 <span>Purchase Order</span>
-                <strong>{selectedInvoice.purchaseOrder || "—"}</strong>
+                <strong>{getPONumber(selectedInvoice)}</strong>
               </div>
+
               <div>
                 <span>Invoice Date</span>
                 <strong>{dateText(selectedInvoice.invoiceDate)}</strong>
               </div>
+
               <div>
                 <span>Due Date</span>
                 <strong>{dateText(selectedInvoice.dueDate)}</strong>
               </div>
+
               <div>
-                <span>Amount</span>
-                <strong>{money(selectedInvoice.amount)}</strong>
+                <span>Subtotal</span>
+                <strong>
+                  {money(selectedInvoice.subtotal, selectedInvoice.currency)}
+                </strong>
               </div>
+
               <div>
                 <span>Tax</span>
-                <strong>{money(selectedInvoice.tax)}</strong>
+                <strong>
+                  {money(selectedInvoice.taxAmount, selectedInvoice.currency)}
+                </strong>
+              </div>
+
+              <div>
+                <span>Paid Amount</span>
+                <strong>
+                  {money(selectedInvoice.paidAmount, selectedInvoice.currency)}
+                </strong>
+              </div>
+
+              <div>
+                <span>Outstanding Balance</span>
+                <strong>
+                  {money(selectedInvoice.balanceAmount, selectedInvoice.currency)}
+                </strong>
               </div>
             </div>
 
             <div className="invoice-total-box">
               <span>Total Invoice Amount</span>
-              <strong>{money(invoiceTotal(selectedInvoice))}</strong>
+              <strong>
+                {money(selectedInvoice.totalAmount, selectedInvoice.currency)}
+              </strong>
             </div>
 
-            {selectedInvoice.description && (
+            {selectedInvoice.notes && (
               <div className="invoice-description">
-                <strong>Description</strong>
-                <p>{selectedInvoice.description}</p>
+                <strong>Notes</strong>
+                <p>{selectedInvoice.notes}</p>
               </div>
             )}
 
-            {canManage && (
-              <div className="invoice-detail-actions">
-                {selectedInvoice.status === "Pending" && (
-                  <>
-                    <button
-                      className="invoice-paid-button"
-                      onClick={() =>
-                        updateStatus(selectedInvoice.id, "Paid")
-                      }
-                    >
-                      <CheckCircle size={17} />
-                      Mark as Paid
-                    </button>
-
-                    <button
-                      className="invoice-overdue-button"
-                      onClick={() =>
-                        updateStatus(selectedInvoice.id, "Overdue")
-                      }
-                    >
-                      <Clock size={17} />
-                      Mark Overdue
-                    </button>
-                  </>
-                )}
-
-                {selectedInvoice.status !== "Paid" &&
-                  selectedInvoice.status !== "Cancelled" && (
-                    <button
-                      className="invoice-secondary-button"
-                      onClick={() =>
-                        updateStatus(selectedInvoice.id, "Cancelled")
-                      }
-                    >
-                      Cancel Invoice
-                    </button>
-                  )}
-
-                <button
-                  className="invoice-delete-button"
-                  onClick={() => deleteInvoice(selectedInvoice)}
+            {canManage &&
+              !["Paid", "Cancelled"].includes(selectedInvoice.status) && (
+                <form
+                  className="invoice-payment-form"
+                  onSubmit={recordPayment}
                 >
-                  <Trash2 size={17} />
-                  Delete
-                </button>
-              </div>
-            )}
+                  <h3>Record Payment</h3>
+
+                  <p>
+                    Outstanding:{" "}
+                    <strong>
+                      {money(
+                        selectedInvoice.balanceAmount,
+                        selectedInvoice.currency
+                      )}
+                    </strong>
+                  </p>
+
+                  <label>
+                    Payment Amount *
+                    <input
+                      type="number"
+                      min="0.01"
+                      max={selectedInvoice.balanceAmount}
+                      step="0.01"
+                      value={paymentAmount}
+                      onChange={(event) =>
+                        setPaymentAmount(event.target.value)
+                      }
+                      placeholder="Enter payment amount"
+                      required
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="invoice-paid-button"
+                    disabled={paymentSaving}
+                  >
+                    <CheckCircle size={17} />
+                    {paymentSaving ? "Saving..." : "Record Payment"}
+                  </button>
+                </form>
+              )}
           </section>
         </div>
       )}

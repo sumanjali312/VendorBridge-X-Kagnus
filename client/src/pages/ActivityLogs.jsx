@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Search,
@@ -17,141 +18,77 @@ import {
 import { useAuth } from "../context/AuthContext.jsx";
 import "./ActivityLogs.css";
 
-const initialActivities = [
-  {
-    id: "ACT-001",
-    user: "Admin User",
-    email: "admin@example.com",
-    action: "Created",
-    module: "Vendor Management",
-    description: "Created a new vendor Modern Office Solutions.",
-    reference: "VEN-2026-001",
-    date: "2026-11-05",
-    time: "09:15 AM",
-    status: "Success",
-    details: "A new vendor record was created successfully.",
-  },
-  {
-    id: "ACT-002",
-    user: "Rahul Sharma",
-    email: "rahul@example.com",
-    action: "Updated",
-    module: "Purchase Orders",
-    description: "Updated purchase order delivery information.",
-    reference: "PO-2026-001",
-    date: "2026-11-05",
-    time: "09:35 AM",
-    status: "Success",
-    details: "The expected delivery date was changed.",
-  },
-  {
-    id: "ACT-003",
-    user: "Priya Kumar",
-    email: "priya@example.com",
-    action: "Approved",
-    module: "Approvals",
-    description: "Approved the laptop procurement request.",
-    reference: "APR-2026-002",
-    date: "2026-11-04",
-    time: "11:20 AM",
-    status: "Success",
-    details: "The procurement request was approved by the manager.",
-  },
-  {
-    id: "ACT-004",
-    user: "Vendor User",
-    email: "vendor@example.com",
-    action: "Submitted",
-    module: "Quotations",
-    description: "Submitted a quotation for office furniture.",
-    reference: "QUO-2026-001",
-    date: "2026-11-04",
-    time: "12:10 PM",
-    status: "Success",
-    details: "The vendor submitted pricing and delivery information.",
-  },
-  {
-    id: "ACT-005",
-    user: "Admin User",
-    email: "admin@example.com",
-    action: "Deleted",
-    module: "Vendor Management",
-    description: "Deleted an inactive vendor record.",
-    reference: "VEN-2026-004",
-    date: "2026-11-03",
-    time: "02:45 PM",
-    status: "Success",
-    details: "The inactive vendor record was removed.",
-  },
-  {
-    id: "ACT-006",
-    user: "Anil Kumar",
-    email: "anil@example.com",
-    action: "Login",
-    module: "Authentication",
-    description: "User signed in to VendorBridge.",
-    reference: "SESSION-006",
-    date: "2026-11-03",
-    time: "08:50 AM",
-    status: "Success",
-    details: "A new authenticated session was created.",
-  },
-  {
-    id: "ACT-007",
-    user: "Vendor User",
-    email: "vendor@example.com",
-    action: "Submitted",
-    module: "Invoices",
-    description: "Submitted a vendor invoice.",
-    reference: "INV-2026-001",
-    date: "2026-11-02",
-    time: "03:30 PM",
-    status: "Success",
-    details: "The invoice was submitted for processing.",
-  },
-  {
-    id: "ACT-008",
-    user: "Sneha Reddy",
-    email: "sneha@example.com",
-    action: "Updated",
-    module: "RFQs",
-    description: "Updated the RFQ closing date.",
-    reference: "RFQ-2026-003",
-    date: "2026-11-01",
-    time: "10:05 AM",
-    status: "Failed",
-    details: "The update was rejected because the RFQ was already closed.",
-  },
-];
+const API_URL = "/api";
 
-const actionOptions = [
-  "All",
-  "Created",
-  "Updated",
-  "Deleted",
-  "Approved",
-  "Submitted",
-  "Login",
-];
+const moduleNames = {
+  RFQ: "RFQs",
+  Quotation: "Quotations",
+  Approval: "Approvals",
+  PurchaseOrder: "Purchase Orders",
+  Invoice: "Invoices",
+  Vendor: "Vendor Management",
+  User: "Authentication",
+};
 
-const moduleOptions = [
-  "All",
-  "Vendor Management",
-  "RFQs",
-  "Quotations",
-  "Approvals",
-  "Purchase Orders",
-  "Invoices",
-  "Authentication",
-];
+function actionLabel(action = "") {
+  const labels = {
+    PURCHASE_ORDER_CREATED: "Created",
+    PURCHASE_ORDER_STATUS_UPDATED: "Updated",
+    INVOICE_CREATED: "Created",
+    INVOICE_PAYMENT_RECORDED: "Payment Recorded",
+    RFQ_CREATED: "Created",
+    RFQ_UPDATED: "Updated",
+    RFQ_CLOSED: "Updated",
+    QUOTATION_SUBMITTED: "Submitted",
+    QUOTATION_SELECTED: "Selected",
+    APPROVAL_CREATED: "Created",
+    APPROVAL_APPROVED: "Approved",
+    APPROVAL_REJECTED: "Rejected",
+    VENDOR_CREATED: "Created",
+    VENDOR_UPDATED: "Updated",
+    USER_CREATED: "Created",
+  };
+
+  return labels[action] ||
+    action.toLowerCase().replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function moduleLabel(entityType) {
+  return moduleNames[entityType] || entityType || "Other";
+}
+
+function dateKey(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 function formatDate(value) {
   if (!value) return "—";
 
-  return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
+  });
+}
+
+function formatTime(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
@@ -175,7 +112,7 @@ function actionIcon(action) {
 }
 
 function actionClass(action) {
-  return `activity-action activity-action-${action.toLowerCase()}`;
+  return `activity-action activity-action-${action.toLowerCase().replaceAll(" ", "-")}`;
 }
 
 function statusClass(status) {
@@ -186,16 +123,43 @@ function csvCell(value) {
   return `"${String(value ?? "").replaceAll('"', '""')}"`;
 }
 
+function normalizeActivity(log) {
+  const createdAt = log.createdAt;
+
+  return {
+    id: log._id,
+    displayId: log._id ? `ACT-${log._id.slice(-8).toUpperCase()}` : "ACTIVITY",
+    user: log.actor?.name || "Unknown User",
+    email: log.actor?.email || "—",
+    role: log.actor?.role || "—",
+    rawAction: log.action || "",
+    action: actionLabel(log.action),
+    entityType: log.entityType || "",
+    module: moduleLabel(log.entityType),
+    description: log.description || "No description available.",
+    reference: log.entityId || "—",
+    date: dateKey(createdAt),
+    time: formatTime(createdAt),
+    createdAt,
+    status: "Success",
+    details: log.metadata
+      ? JSON.stringify(log.metadata, null, 2)
+      : "No additional details available.",
+  };
+}
+
 export default function ActivityLogs() {
   const { user } = useAuth();
 
-  const [activities] = useState(initialActivities);
+  const [activities, setActivities] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("All");
   const [moduleFilter, setModuleFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
-  const [startDate, setStartDate] = useState("2026-10-01");
-  const [endDate, setEndDate] = useState("2026-11-30");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [selectedActivity, setSelectedActivity] = useState(null);
 
   const canViewLogs = [
@@ -205,19 +169,76 @@ export default function ActivityLogs() {
     "Vendor",
   ].includes(user?.role);
 
-  const visibleActivities = useMemo(() => {
-    return activities.filter((item) => {
-      // Vendors see only their own sample activity records.
-      const matchesRole =
-        user?.role !== "Vendor" ||
-        item.email?.toLowerCase() === user?.email?.toLowerCase();
+  useEffect(() => {
+    if (!canViewLogs) {
+      setLoading(false);
+      return;
+    }
 
+    let cancelled = false;
+
+    async function loadActivities() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const response = await fetch(`${API_URL}/activity-logs`, {
+          method: "GET",
+          credentials: "include",
+          headers: {
+            Accept: "application/json",
+          },
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.message || "Unable to load activity logs.");
+        }
+
+        if (!cancelled) {
+          const logs = Array.isArray(data.activityLogs)
+            ? data.activityLogs
+            : [];
+
+          setActivities(logs.map(normalizeActivity));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Something went wrong while loading logs.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadActivities();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canViewLogs]);
+
+  const actionOptions = useMemo(() => {
+    return [...new Set(activities.map(item => item.rawAction).filter(Boolean))];
+  }, [activities]);
+
+  const moduleOptions = useMemo(() => {
+    return [...new Set(activities.map(item => item.entityType).filter(Boolean))];
+  }, [activities]);
+
+  const visibleActivities = useMemo(() => {
+    return activities.filter(item => {
       const searchValue = search.trim().toLowerCase();
 
       const matchesSearch = [
-        item.id,
+        item.displayId,
         item.user,
         item.email,
+        item.role,
+        item.rawAction,
         item.action,
         item.module,
         item.description,
@@ -228,10 +249,10 @@ export default function ActivityLogs() {
         .includes(searchValue);
 
       const matchesAction =
-        actionFilter === "All" || item.action === actionFilter;
+        actionFilter === "All" || item.rawAction === actionFilter;
 
       const matchesModule =
-        moduleFilter === "All" || item.module === moduleFilter;
+        moduleFilter === "All" || item.entityType === moduleFilter;
 
       const matchesStatus =
         statusFilter === "All" || item.status === statusFilter;
@@ -240,7 +261,6 @@ export default function ActivityLogs() {
       const matchesEndDate = !endDate || item.date <= endDate;
 
       return (
-        matchesRole &&
         matchesSearch &&
         matchesAction &&
         matchesModule &&
@@ -251,7 +271,6 @@ export default function ActivityLogs() {
     });
   }, [
     activities,
-    user,
     search,
     actionFilter,
     moduleFilter,
@@ -260,18 +279,12 @@ export default function ActivityLogs() {
     endDate,
   ]);
 
-  const stats = useMemo(() => {
-    return {
-      total: visibleActivities.length,
-      successful: visibleActivities.filter(
-        (item) => item.status === "Success"
-      ).length,
-      failed: visibleActivities.filter(
-        (item) => item.status === "Failed"
-      ).length,
-      users: new Set(visibleActivities.map((item) => item.email)).size,
-    };
-  }, [visibleActivities]);
+  const stats = useMemo(() => ({
+    total: visibleActivities.length,
+    successful: visibleActivities.length,
+    failed: 0,
+    users: new Set(visibleActivities.map(item => item.email)).size,
+  }), [visibleActivities]);
 
   function clearFilters() {
     setSearch("");
@@ -287,6 +300,7 @@ export default function ActivityLogs() {
       "Activity ID",
       "User",
       "Email",
+      "Role",
       "Action",
       "Module",
       "Description",
@@ -296,10 +310,11 @@ export default function ActivityLogs() {
       "Status",
     ];
 
-    const rows = visibleActivities.map((item) => [
-      item.id,
+    const rows = visibleActivities.map(item => [
+      item.displayId,
       item.user,
       item.email,
+      item.role,
       item.action,
       item.module,
       item.description,
@@ -310,7 +325,7 @@ export default function ActivityLogs() {
     ]);
 
     const csv = [headings, ...rows]
-      .map((row) => row.map(csvCell).join(","))
+      .map(row => row.map(csvCell).join(","))
       .join("\r\n");
 
     const blob = new Blob(["\uFEFF" + csv], {
@@ -359,6 +374,13 @@ export default function ActivityLogs() {
         </button>
       </header>
 
+      {error && (
+        <div className="activity-error">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+
       <section className="activity-stats">
         <article className="activity-stat-card">
           <span className="activity-stat-icon blue">
@@ -375,7 +397,7 @@ export default function ActivityLogs() {
             <CheckCircle size={21} />
           </span>
           <div>
-            <p>Successful</p>
+            <p>Recorded Activities</p>
             <h2>{stats.successful}</h2>
           </div>
         </article>
@@ -385,7 +407,7 @@ export default function ActivityLogs() {
             <AlertCircle size={21} />
           </span>
           <div>
-            <p>Failed</p>
+            <p>Failed Records</p>
             <h2>{stats.failed}</h2>
           </div>
         </article>
@@ -395,7 +417,7 @@ export default function ActivityLogs() {
             <LogIn size={21} />
           </span>
           <div>
-            <p>Active Users</p>
+            <p>Users</p>
             <h2>{stats.users}</h2>
           </div>
         </article>
@@ -424,7 +446,7 @@ export default function ActivityLogs() {
               <Search size={17} />
               <input
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={event => setSearch(event.target.value)}
                 placeholder="Search user, action or reference..."
               />
             </span>
@@ -434,11 +456,12 @@ export default function ActivityLogs() {
             Action
             <select
               value={actionFilter}
-              onChange={(event) => setActionFilter(event.target.value)}
+              onChange={event => setActionFilter(event.target.value)}
             >
-              {actionOptions.map((option) => (
+              <option value="All">All actions</option>
+              {actionOptions.map(option => (
                 <option key={option} value={option}>
-                  {option === "All" ? "All actions" : option}
+                  {actionLabel(option)}
                 </option>
               ))}
             </select>
@@ -448,11 +471,12 @@ export default function ActivityLogs() {
             Module
             <select
               value={moduleFilter}
-              onChange={(event) => setModuleFilter(event.target.value)}
+              onChange={event => setModuleFilter(event.target.value)}
             >
-              {moduleOptions.map((option) => (
+              <option value="All">All modules</option>
+              {moduleOptions.map(option => (
                 <option key={option} value={option}>
-                  {option === "All" ? "All modules" : option}
+                  {moduleLabel(option)}
                 </option>
               ))}
             </select>
@@ -462,11 +486,10 @@ export default function ActivityLogs() {
             Status
             <select
               value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
+              onChange={event => setStatusFilter(event.target.value)}
             >
               <option value="All">All statuses</option>
-              <option value="Success">Success</option>
-              <option value="Failed">Failed</option>
+              <option value="Success">Recorded</option>
             </select>
           </label>
 
@@ -476,7 +499,7 @@ export default function ActivityLogs() {
               type="date"
               value={startDate}
               max={endDate || undefined}
-              onChange={(event) => setStartDate(event.target.value)}
+              onChange={event => setStartDate(event.target.value)}
             />
           </label>
 
@@ -486,7 +509,7 @@ export default function ActivityLogs() {
               type="date"
               value={endDate}
               min={startDate || undefined}
-              onChange={(event) => setEndDate(event.target.value)}
+              onChange={event => setEndDate(event.target.value)}
             />
           </label>
         </div>
@@ -500,7 +523,13 @@ export default function ActivityLogs() {
           </div>
         </div>
 
-        {visibleActivities.length > 0 ? (
+        {loading ? (
+          <div className="activity-empty">
+            <Activity size={32} />
+            <h3>Loading activities...</h3>
+            <p>Please wait while we fetch your activity records.</p>
+          </div>
+        ) : visibleActivities.length > 0 ? (
           <>
             <div className="activity-table-wrapper">
               <table className="activity-table">
@@ -516,7 +545,7 @@ export default function ActivityLogs() {
                 </thead>
 
                 <tbody>
-                  {visibleActivities.map((item) => (
+                  {visibleActivities.map(item => (
                     <tr key={item.id}>
                       <td>
                         <span className={actionClass(item.action)}>
@@ -524,7 +553,7 @@ export default function ActivityLogs() {
                           {item.action}
                         </span>
                         <span className="activity-reference">
-                          {item.reference}
+                          {item.displayId}
                         </span>
                       </td>
 
@@ -540,7 +569,7 @@ export default function ActivityLogs() {
                       <td>{item.module}</td>
 
                       <td>
-                        <strong>{formatDate(item.date)}</strong>
+                        <strong>{formatDate(item.createdAt)}</strong>
                         <span className="activity-time">{item.time}</span>
                       </td>
 
@@ -554,7 +583,6 @@ export default function ActivityLogs() {
                         <button
                           className="activity-view-button"
                           onClick={() => setSelectedActivity(item)}
-                          aria-label={`View ${item.id}`}
                         >
                           <Eye size={17} />
                           View
@@ -567,7 +595,7 @@ export default function ActivityLogs() {
             </div>
 
             <div className="activity-mobile-list">
-              {visibleActivities.map((item) => (
+              {visibleActivities.map(item => (
                 <article className="activity-mobile-card" key={item.id}>
                   <div className="activity-mobile-card-top">
                     <span className={actionClass(item.action)}>
@@ -586,9 +614,9 @@ export default function ActivityLogs() {
                   </p>
 
                   <div className="activity-mobile-meta">
-                    <span>{item.reference}</span>
+                    <span>{item.displayId}</span>
                     <span>
-                      {formatDate(item.date)} · {item.time}
+                      {formatDate(item.createdAt)} · {item.time}
                     </span>
                   </div>
 
@@ -607,7 +635,11 @@ export default function ActivityLogs() {
           <div className="activity-empty">
             <Activity size={32} />
             <h3>No activities found</h3>
-            <p>Try changing your search or filters.</p>
+            <p>
+              {error
+                ? "Check your backend connection and try again."
+                : "No matching activity records were found."}
+            </p>
             <button onClick={clearFilters}>Clear filters</button>
           </div>
         )}
@@ -616,7 +648,7 @@ export default function ActivityLogs() {
       {selectedActivity && (
         <div
           className="activity-modal-backdrop"
-          onMouseDown={(event) => {
+          onMouseDown={event => {
             if (event.target === event.currentTarget) {
               setSelectedActivity(null);
             }
@@ -626,7 +658,7 @@ export default function ActivityLogs() {
             <div className="activity-modal-heading">
               <div>
                 <p className="activity-eyebrow">ACTIVITY DETAILS</p>
-                <h2>{selectedActivity.id}</h2>
+                <h2>{selectedActivity.displayId}</h2>
               </div>
 
               <button
@@ -648,6 +680,10 @@ export default function ActivityLogs() {
                 <strong>{selectedActivity.email}</strong>
               </div>
               <div>
+                <span>Role</span>
+                <strong>{selectedActivity.role}</strong>
+              </div>
+              <div>
                 <span>Action</span>
                 <strong>{selectedActivity.action}</strong>
               </div>
@@ -656,13 +692,13 @@ export default function ActivityLogs() {
                 <strong>{selectedActivity.module}</strong>
               </div>
               <div>
-                <span>Reference</span>
+                <span>Reference ID</span>
                 <strong>{selectedActivity.reference}</strong>
               </div>
               <div>
                 <span>Date and time</span>
                 <strong>
-                  {formatDate(selectedActivity.date)} · {selectedActivity.time}
+                  {formatDate(selectedActivity.createdAt)} · {selectedActivity.time}
                 </strong>
               </div>
               <div>
@@ -679,7 +715,7 @@ export default function ActivityLogs() {
               <strong>Activity description</strong>
               <p>{selectedActivity.description}</p>
               <strong>Additional details</strong>
-              <p>{selectedActivity.details}</p>
+              <pre>{selectedActivity.details}</pre>
             </div>
 
             <div className="activity-modal-actions">

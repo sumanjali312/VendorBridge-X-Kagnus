@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search,
   Plus,
@@ -8,189 +9,300 @@ import {
   Clock,
   CheckCircle,
   Truck,
-  Send,
-  Trash2,
+  RefreshCw,
+  AlertCircle,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import "./PurchaseOrders.css";
 
-const initialOrders = [
-  {
-    id: "PO-2026-001",
-    title: "Office Furniture Procurement",
-    vendorName: "Modern Office Solutions",
-    vendorEmail: "vendor@example.com",
-    date: "2026-11-01",
-    deliveryDate: "2026-11-20",
-    status: "Approved",
-    items: [
-      { name: "Office Chairs", quantity: 30, unitPrice: 3500 },
-      { name: "Office Tables", quantity: 20, unitPrice: 7000 },
-    ],
-    notes: "Deliver to the Bengaluru main office.",
-  },
-  {
-    id: "PO-2026-002",
-    title: "Laptop Procurement",
-    vendorName: "Tech Solutions India",
-    vendorEmail: "vendor@example.com",
-    date: "2026-11-02",
-    deliveryDate: "2026-11-25",
-    status: "Pending Approval",
-    items: [
-      { name: "Business Laptop", quantity: 10, unitPrice: 48000 },
-    ],
-    notes: "Minimum 16GB RAM and 512GB SSD.",
-  },
-  {
-    id: "PO-2026-003",
-    title: "Stationery Supply",
-    vendorName: "City Stationery",
-    vendorEmail: "vendor@example.com",
-    date: "2026-10-25",
-    deliveryDate: "2026-11-05",
-    status: "Sent",
-    items: [
-      { name: "Stationery Kit", quantity: 40, unitPrice: 1200 },
-    ],
-    notes: "Monthly stationery order.",
-  },
-];
+const API_URL = "/api";
 
-const emptyForm = {
-  title: "",
-  vendorName: "",
-  vendorEmail: "",
-  deliveryDate: "",
-  itemName: "",
-  quantity: "",
-  unitPrice: "",
-  notes: "",
-};
-
-const statuses = [
-  "All",
-  "Draft",
-  "Pending Approval",
-  "Approved",
-  "Sent",
+const STATUSES = [
+  "Issued",
+  "Partially Received",
   "Completed",
   "Cancelled",
 ];
 
-function money(value) {
+const EMPTY_FORM = {
+  approvalId: "",
+  taxPercent: "18",
+  expectedDeliveryDate: "",
+  notes: "",
+};
+
+async function apiRequest(endpoint, options = {}) {
+  const response = await fetch(`${API_URL}${endpoint}`, {
+    credentials: "include",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.message || `Request failed (${response.status})`);
+  }
+
+  return data;
+}
+
+function getArray(data, key) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.[key])) return data[key];
+  return [];
+}
+
+function getId(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  return value._id || value.id || "";
+}
+
+function getName(value, fallback = "—") {
+  if (!value) return fallback;
+  if (typeof value === "string") return value;
+  return value.name || value.companyName || value.email || fallback;
+}
+
+function money(value, currency = "INR") {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
+    currency,
+    maximumFractionDigits: 2,
   }).format(Number(value) || 0);
 }
 
 function dateText(value) {
-  if (!value) return "Not set";
+  if (!value) return "—";
 
-  return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
 }
 
-function orderTotal(order) {
-  return order.items.reduce(
-    (total, item) =>
-      total + Number(item.quantity) * Number(item.unitPrice),
-    0
-  );
+function statusClass(status) {
+  return `po-status po-status-${String(status || "unknown")
+    .toLowerCase()
+    .replaceAll(" ", "-")}`;
+}
+
+function getVendorName(order) {
+  return getName(order.vendor, "Vendor");
+}
+
+function getRfqName(order) {
+  return order.rfq?.title || order.rfq?.rfqNumber || "Purchase Order";
+}
+
+function getOrderNumber(order) {
+  return order.poNumber || "PO";
 }
 
 export default function PurchaseOrders() {
   const { user } = useAuth();
 
-  const isVendor = user?.role === "Vendor";
   const canCreate = ["Admin", "Procurement Officer"].includes(user?.role);
-  const canApprove = ["Admin", "Manager/Approver"].includes(user?.role);
   const canManage = ["Admin", "Procurement Officer"].includes(user?.role);
 
-  const [orders, setOrders] = useState(initialOrders);
+  const [orders, setOrders] = useState([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [updating, setUpdating] = useState(false);
+
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
   const [showForm, setShowForm] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const [form, setForm] = useState(emptyForm);
 
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [newStatus, setNewStatus] = useState("");
+
+  // Load actual Purchase Orders from the backend
+  const loadOrders = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const data = await apiRequest("/purchase-orders");
+      const records = getArray(data, "purchaseOrders");
+
+      setOrders(records);
+    } catch (err) {
+      setError(err.message || "Unable to load purchase orders.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOrders();
+  }, [loadOrders]);
+
+  // Search and status filter
   const visibleOrders = useMemo(() => {
-    return orders.filter((order) => {
-      const matchesSearch =
-        `${order.id} ${order.title} ${order.vendorName}`
-          .toLowerCase()
-          .includes(search.toLowerCase());
+    const query = search.trim().toLowerCase();
 
+    return orders.filter((order) => {
+      const searchableText = [
+        getOrderNumber(order),
+        getRfqName(order),
+        getVendorName(order),
+        order.status,
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      const matchesSearch = searchableText.includes(query);
       const matchesStatus =
         statusFilter === "All" || order.status === statusFilter;
 
-      const matchesVendor =
-        !isVendor ||
-        order.vendorEmail?.toLowerCase() === user?.email?.toLowerCase();
-
-      return matchesSearch && matchesStatus && matchesVendor;
+      return matchesSearch && matchesStatus;
     });
-  }, [orders, search, statusFilter, isVendor, user]);
+  }, [orders, search, statusFilter]);
 
-  const updateStatus = (id, status) => {
-    setOrders((previous) =>
-      previous.map((order) =>
-        order.id === id ? { ...order, status } : order
-      )
-    );
+  // Statistics
+  const totalOrders = orders.length;
+  const issuedCount = orders.filter(
+    (order) => order.status === "Issued"
+  ).length;
+  const receivingCount = orders.filter(
+    (order) => order.status === "Partially Received"
+  ).length;
+  const completedCount = orders.filter(
+    (order) => order.status === "Completed"
+  ).length;
 
-    setSelectedOrder((previous) =>
-      previous?.id === id ? { ...previous, status } : previous
-    );
-  };
+  const totalValue = orders.reduce(
+    (sum, order) => sum + Number(order.grandTotal || 0),
+    0
+  );
 
-  const createOrder = (event) => {
+  // Create PO from an approved Approval record
+  const handleCreateOrder = async (event) => {
     event.preventDefault();
 
-    const newOrder = {
-      id: `PO-2026-${String(orders.length + 1).padStart(3, "0")}`,
-      title: form.title.trim(),
-      vendorName: form.vendorName.trim(),
-      vendorEmail: form.vendorEmail.trim().toLowerCase(),
-      date: new Date().toISOString().slice(0, 10),
-      deliveryDate: form.deliveryDate,
-      status: "Draft",
-      items: [
+    if (saving) return;
+
+    try {
+      setSaving(true);
+      setError("");
+      setSuccess("");
+
+      if (!form.approvalId.trim()) {
+        throw new Error("Please enter an approved Approval ID.");
+      }
+
+      const taxPercent = Number(form.taxPercent);
+
+      if (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100) {
+        throw new Error("Tax percentage must be between 0 and 100.");
+      }
+
+      const body = {
+        approvalId: form.approvalId.trim(),
+        taxPercent,
+        expectedDeliveryDate: form.expectedDeliveryDate || undefined,
+        notes: form.notes.trim(),
+      };
+
+      const data = await apiRequest("/purchase-orders", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+
+      setSuccess(
+        data.message || "Purchase Order created successfully."
+      );
+
+      setForm(EMPTY_FORM);
+      setShowForm(false);
+
+      await loadOrders();
+    } catch (err) {
+      setError(err.message || "Unable to create Purchase Order.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Update PO status through the backend
+  const handleStatusUpdate = async () => {
+    if (!selectedOrder || !newStatus || updating) return;
+
+    try {
+      setUpdating(true);
+      setError("");
+      setSuccess("");
+
+      const orderId = getId(selectedOrder);
+
+      const data = await apiRequest(
+        `/purchase-orders/${orderId}/status`,
         {
-          name: form.itemName.trim(),
-          quantity: Number(form.quantity),
-          unitPrice: Number(form.unitPrice),
-        },
-      ],
-      notes: form.notes.trim(),
-    };
+          method: "PATCH",
+          body: JSON.stringify({ status: newStatus }),
+        }
+      );
 
-    setOrders((previous) => [newOrder, ...previous]);
-    setForm(emptyForm);
-    setShowForm(false);
+      setSuccess(data.message || "Purchase Order status updated.");
+
+      setSelectedOrder(null);
+      await loadOrders();
+    } catch (err) {
+      setError(err.message || "Unable to update Purchase Order status.");
+    } finally {
+      setUpdating(false);
+    }
   };
 
-  const deleteOrder = (id) => {
-    if (!window.confirm("Delete this draft purchase order?")) return;
+  // Open details and initialize status selector
+  const openDetails = async (order) => {
+    setSelectedOrder(order);
+    setNewStatus(order.status || "Issued");
 
-    setOrders((previous) =>
-      previous.filter((order) => order.id !== id)
-    );
+    try {
+      const data = await apiRequest(
+        `/purchase-orders/${getId(order)}`
+      );
+
+      const record = data.purchaseOrder || data;
+      setSelectedOrder(record);
+      setNewStatus(record.status || "Issued");
+    } catch {
+      // Keep the list record visible if the detail request fails.
+    }
+  };
+
+  const closeDetails = () => {
     setSelectedOrder(null);
+    setNewStatus("");
   };
 
-  const statusClass = (status) =>
-    `po-status po-status-${status
-      .toLowerCase()
-      .replaceAll(" ", "-")}`;
+  const openCreateForm = () => {
+    setForm(EMPTY_FORM);
+    setShowForm(true);
+    setError("");
+    setSuccess("");
+  };
 
-  const count = (status) =>
-    visibleOrders.filter((order) => order.status === status).length;
+  const closeCreateForm = () => {
+    if (saving) return;
+    setShowForm(false);
+    setForm(EMPTY_FORM);
+  };
 
   return (
     <div className="po-page">
@@ -199,55 +311,91 @@ export default function PurchaseOrders() {
           <span className="po-eyebrow">PROCUREMENT WORKSPACE</span>
           <h1>Purchase Orders</h1>
           <p>
-            {isVendor
-              ? "View purchase orders assigned to your company."
-              : "Create, manage and track purchase orders."}
+            View, generate and track purchase orders from approved quotations.
           </p>
         </div>
 
-        {canCreate && (
+        <div className="po-heading-actions">
           <button
-            className="po-primary-button"
-            onClick={() => setShowForm(true)}
+            type="button"
+            className="po-secondary-button"
+            onClick={loadOrders}
+            disabled={loading}
           >
-            <Plus size={18} />
-            Create Purchase Order
+            <RefreshCw size={16} />
+            Refresh
           </button>
-        )}
+
+          {canCreate && (
+            <button
+              type="button"
+              className="po-primary-button"
+              onClick={openCreateForm}
+            >
+              <Plus size={17} />
+              Generate Purchase Order
+            </button>
+          )}
+        </div>
       </header>
+
+      {error && (
+        <div className="po-message po-error">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+          <button type="button" onClick={() => setError("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {success && (
+        <div className="po-message po-success">
+          <CheckCircle size={18} />
+          <span>{success}</span>
+          <button type="button" onClick={() => setSuccess("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       <section className="po-stats">
         <article className="po-stat-card">
           <ShoppingCart />
           <div>
             <span>Total orders</span>
-            <strong>{visibleOrders.length}</strong>
+            <strong>{totalOrders}</strong>
           </div>
         </article>
 
         <article className="po-stat-card">
           <Clock />
           <div>
-            <span>Pending approval</span>
-            <strong>{count("Pending Approval")}</strong>
-          </div>
-        </article>
-
-        <article className="po-stat-card">
-          <CheckCircle />
-          <div>
-            <span>Approved</span>
-            <strong>{count("Approved")}</strong>
+            <span>Issued</span>
+            <strong>{issuedCount}</strong>
           </div>
         </article>
 
         <article className="po-stat-card">
           <Truck />
           <div>
-            <span>Completed</span>
-            <strong>{count("Completed")}</strong>
+            <span>Partially received</span>
+            <strong>{receivingCount}</strong>
           </div>
         </article>
+
+        <article className="po-stat-card">
+          <CheckCircle />
+          <div>
+            <span>Completed</span>
+            <strong>{completedCount}</strong>
+          </div>
+        </article>
+      </section>
+
+      <section className="po-value-summary">
+        <span>Total Purchase Order Value</span>
+        <strong>{money(totalValue)}</strong>
       </section>
 
       <section className="po-panel">
@@ -257,7 +405,7 @@ export default function PurchaseOrders() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search PO number, title or vendor..."
+              placeholder="Search PO number, RFQ or vendor..."
             />
           </div>
 
@@ -265,9 +413,10 @@ export default function PurchaseOrders() {
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
           >
-            {statuses.map((status) => (
+            <option value="All">All statuses</option>
+            {STATUSES.map((status) => (
               <option key={status} value={status}>
-                {status === "All" ? "All statuses" : status}
+                {status}
               </option>
             ))}
           </select>
@@ -277,203 +426,192 @@ export default function PurchaseOrders() {
           <table className="po-table">
             <thead>
               <tr>
-                <th>PO Details</th>
+                <th>PO Number</th>
+                <th>RFQ</th>
                 <th>Vendor</th>
                 <th>Order Date</th>
                 <th>Delivery Date</th>
-                <th>Total Amount</th>
+                <th>Grand Total</th>
                 <th>Status</th>
                 <th>Action</th>
               </tr>
             </thead>
 
             <tbody>
-              {visibleOrders.map((order) => (
-                <tr key={order.id}>
-                  <td>
-                    <strong>{order.title}</strong>
-                    <small>{order.id}</small>
-                  </td>
-                  <td>{order.vendorName}</td>
-                  <td>{dateText(order.date)}</td>
-                  <td>{dateText(order.deliveryDate)}</td>
-                  <td>{money(orderTotal(order))}</td>
-                  <td>
-                    <span className={statusClass(order.status)}>
-                      {order.status}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      className="po-view-button"
-                      onClick={() => setSelectedOrder(order)}
-                    >
-                      <Eye size={16} />
-                      View
-                    </button>
-                  </td>
-                </tr>
-              ))}
-
-              {visibleOrders.length === 0 && (
+              {loading ? (
                 <tr>
-                  <td colSpan="7">
+                  <td colSpan="8">
                     <div className="po-empty">
-                      <ShoppingCart size={36} />
-                      <strong>No purchase orders found</strong>
-                      <span>Try changing your search or status filter.</span>
+                      <Clock size={32} />
+                      <strong>Loading purchase orders...</strong>
                     </div>
                   </td>
                 </tr>
+              ) : visibleOrders.length === 0 ? (
+                <tr>
+                  <td colSpan="8">
+                    <div className="po-empty">
+                      <ShoppingCart size={36} />
+                      <strong>No purchase orders found</strong>
+                      <span>
+                        Purchase Orders generated from approved requests will
+                        appear here.
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                visibleOrders.map((order) => (
+                  <tr key={getId(order)}>
+                    <td>
+                      <strong>{getOrderNumber(order)}</strong>
+                    </td>
+                    <td>{getRfqName(order)}</td>
+                    <td>{getVendorName(order)}</td>
+                    <td>{dateText(order.orderDate)}</td>
+                    <td>{dateText(order.expectedDeliveryDate)}</td>
+                    <td>
+                      <strong>
+                        {money(order.grandTotal, order.currency || "INR")}
+                      </strong>
+                    </td>
+                    <td>
+                      <span className={statusClass(order.status)}>
+                        {order.status}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="po-view-button"
+                        onClick={() => openDetails(order)}
+                      >
+                        <Eye size={15} />
+                        View
+                      </button>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
+
+        <div className="po-table-footer">
+          Showing {visibleOrders.length} of {orders.length} purchase orders
+        </div>
       </section>
 
-      {showForm && (
+      {showForm && canCreate && (
         <div className="po-modal-backdrop">
           <section className="po-modal">
             <div className="po-modal-heading">
               <div>
-                <span className="po-eyebrow">NEW PROCUREMENT ORDER</span>
-                <h2>Create Purchase Order</h2>
+                <span className="po-eyebrow">APPROVED PROCUREMENT</span>
+                <h2>Generate Purchase Order</h2>
+                <p>
+                  Enter the ID of an approved request whose RFQ has been
+                  awarded.
+                </p>
               </div>
+
               <button
+                type="button"
                 className="po-close-button"
-                onClick={() => setShowForm(false)}
+                onClick={closeCreateForm}
                 aria-label="Close"
               >
                 <X />
               </button>
             </div>
 
-            <form className="po-form" onSubmit={createOrder}>
+            <form className="po-form" onSubmit={handleCreateOrder}>
               <label>
-                Purchase Order Title
+                Approved Approval ID
                 <input
                   required
-                  value={form.title}
+                  value={form.approvalId}
                   onChange={(event) =>
-                    setForm({ ...form, title: event.target.value })
+                    setForm((previous) => ({
+                      ...previous,
+                      approvalId: event.target.value,
+                    }))
                   }
-                  placeholder="Example: Laptop Procurement"
+                  placeholder="Paste the approved Approval record ID"
                 />
               </label>
 
               <div className="po-form-grid">
                 <label>
-                  Vendor Name
+                  Tax Percentage (%)
                   <input
-                    required
-                    value={form.vendorName}
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    value={form.taxPercent}
                     onChange={(event) =>
-                      setForm({ ...form, vendorName: event.target.value })
+                      setForm((previous) => ({
+                        ...previous,
+                        taxPercent: event.target.value,
+                      }))
                     }
-                    placeholder="Vendor company name"
+                    required
                   />
                 </label>
 
                 <label>
-                  Vendor Email
-                  <input
-                    required
-                    type="email"
-                    value={form.vendorEmail}
-                    onChange={(event) =>
-                      setForm({ ...form, vendorEmail: event.target.value })
-                    }
-                    placeholder="vendor@example.com"
-                  />
-                </label>
-
-                <label className="po-full-field">
                   Expected Delivery Date
                   <input
-                    required
                     type="date"
-                    min={new Date().toISOString().slice(0, 10)}
-                    value={form.deliveryDate}
+                    value={form.expectedDeliveryDate}
                     onChange={(event) =>
-                      setForm({ ...form, deliveryDate: event.target.value })
+                      setForm((previous) => ({
+                        ...previous,
+                        expectedDeliveryDate: event.target.value,
+                      }))
                     }
-                  />
-                </label>
-
-                <label className="po-full-field">
-                  Item / Product Description
-                  <input
-                    required
-                    value={form.itemName}
-                    onChange={(event) =>
-                      setForm({ ...form, itemName: event.target.value })
-                    }
-                    placeholder="Example: Business Laptop"
-                  />
-                </label>
-
-                <label>
-                  Quantity
-                  <input
-                    required
-                    type="number"
-                    min="1"
-                    value={form.quantity}
-                    onChange={(event) =>
-                      setForm({ ...form, quantity: event.target.value })
-                    }
-                    placeholder="10"
-                  />
-                </label>
-
-                <label>
-                  Unit Price (₹)
-                  <input
-                    required
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={form.unitPrice}
-                    onChange={(event) =>
-                      setForm({ ...form, unitPrice: event.target.value })
-                    }
-                    placeholder="25000"
                   />
                 </label>
 
                 <label className="po-full-field">
                   Notes
                   <textarea
-                    rows="3"
+                    rows="4"
                     value={form.notes}
                     onChange={(event) =>
-                      setForm({ ...form, notes: event.target.value })
+                      setForm((previous) => ({
+                        ...previous,
+                        notes: event.target.value,
+                      }))
                     }
-                    placeholder="Delivery instructions or other terms..."
+                    placeholder="Enter delivery instructions or order terms..."
                   />
                 </label>
               </div>
 
-              {form.quantity && form.unitPrice && (
-                <div className="po-total-preview">
-                  Estimated total:{" "}
-                  <strong>
-                    {money(Number(form.quantity) * Number(form.unitPrice))}
-                  </strong>
-                </div>
-              )}
+              <p className="po-form-hint">
+                The backend will retrieve the selected quotation, vendor and
+                RFQ details. You do not need to enter them manually.
+              </p>
 
               <div className="po-form-actions">
                 <button
                   type="button"
                   className="po-secondary-button"
-                  onClick={() => setShowForm(false)}
+                  onClick={closeCreateForm}
+                  disabled={saving}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="po-primary-button">
-                  <Plus size={17} />
-                  Save as Draft
+
+                <button
+                  type="submit"
+                  className="po-primary-button"
+                  disabled={saving}
+                >
+                  <Plus size={16} />
+                  {saving ? "Generating..." : "Generate PO"}
                 </button>
               </div>
             </form>
@@ -486,12 +624,16 @@ export default function PurchaseOrders() {
           <section className="po-modal">
             <div className="po-modal-heading">
               <div>
-                <span className="po-eyebrow">{selectedOrder.id}</span>
-                <h2>{selectedOrder.title}</h2>
+                <span className="po-eyebrow">
+                  {getOrderNumber(selectedOrder)}
+                </span>
+                <h2>{getRfqName(selectedOrder)}</h2>
               </div>
+
               <button
+                type="button"
                 className="po-close-button"
-                onClick={() => setSelectedOrder(null)}
+                onClick={closeDetails}
                 aria-label="Close"
               >
                 <X />
@@ -501,40 +643,59 @@ export default function PurchaseOrders() {
             <div className="po-details-grid">
               <div>
                 <span>Vendor</span>
-                <strong>{selectedOrder.vendorName}</strong>
-              </div>
-              <div>
-                <span>Vendor email</span>
-                <strong>{selectedOrder.vendorEmail}</strong>
+                <strong>{getVendorName(selectedOrder)}</strong>
               </div>
               <div>
                 <span>Order date</span>
-                <strong>{dateText(selectedOrder.date)}</strong>
+                <strong>{dateText(selectedOrder.orderDate)}</strong>
               </div>
               <div>
                 <span>Expected delivery</span>
-                <strong>{dateText(selectedOrder.deliveryDate)}</strong>
+                <strong>{dateText(selectedOrder.expectedDeliveryDate)}</strong>
+              </div>
+              <div>
+                <span>Currency</span>
+                <strong>{selectedOrder.currency || "INR"}</strong>
+              </div>
+              <div>
+                <span>Subtotal</span>
+                <strong>
+                  {money(selectedOrder.subtotal, selectedOrder.currency || "INR")}
+                </strong>
+              </div>
+              <div>
+                <span>Tax ({Number(selectedOrder.taxPercent || 0)}%)</span>
+                <strong>
+                  {money(selectedOrder.taxAmount, selectedOrder.currency || "INR")}
+                </strong>
               </div>
             </div>
 
             <h3 className="po-items-heading">Order items</h3>
+
             <div className="po-table-wrap">
               <table className="po-items-table">
                 <thead>
                   <tr>
-                    <th>Item</th>
+                    <th>Product</th>
                     <th>Quantity</th>
-                    <th>Unit price</th>
-                    <th>Amount</th>
+                    <th>Unit</th>
+                    <th>Unit Price</th>
+                    <th>Total</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {selectedOrder.items.map((item, index) => (
-                    <tr key={`${item.name}-${index}`}>
-                      <td>{item.name}</td>
-                      <td>{item.quantity}</td>
-                      <td>{money(item.unitPrice)}</td>
-                      <td>{money(item.quantity * item.unitPrice)}</td>
+                  {(selectedOrder.items || []).map((item, index) => (
+                    <tr key={`${item.productName}-${index}`}>
+                      <td>{item.productName || "—"}</td>
+                      <td>{item.quantity ?? "—"}</td>
+                      <td>{item.unit || "—"}</td>
+                      <td>
+                        {money(item.unitPrice, selectedOrder.currency || "INR")}
+                      </td>
+                      <td>
+                        {money(item.totalPrice, selectedOrder.currency || "INR")}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -542,7 +703,10 @@ export default function PurchaseOrders() {
             </div>
 
             <div className="po-total-row">
-              Total: <strong>{money(orderTotal(selectedOrder))}</strong>
+              Grand Total:
+              <strong>
+                {money(selectedOrder.grandTotal, selectedOrder.currency || "INR")}
+              </strong>
             </div>
 
             {selectedOrder.notes && (
@@ -553,78 +717,37 @@ export default function PurchaseOrders() {
             )}
 
             <div className="po-current-status">
-              Current status:{" "}
+              Current status:
               <span className={statusClass(selectedOrder.status)}>
                 {selectedOrder.status}
               </span>
             </div>
 
-            <div className="po-modal-actions">
-              {canCreate && selectedOrder.status === "Draft" && (
-                <button
-                  className="po-secondary-button"
-                  onClick={() =>
-                    updateStatus(selectedOrder.id, "Pending Approval")
-                  }
+            {canManage && !["Completed", "Cancelled"].includes(selectedOrder.status) && (
+              <div className="po-status-update">
+                <label htmlFor="po-new-status">Update order status</label>
+                <select
+                  id="po-new-status"
+                  value={newStatus}
+                  onChange={(event) => setNewStatus(event.target.value)}
                 >
-                  <Send size={16} />
-                  Submit for Approval
-                </button>
-              )}
+                  {STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </select>
 
-              {canApprove &&
-                selectedOrder.status === "Pending Approval" && (
-                  <button
-                    className="po-approve-button"
-                    onClick={() =>
-                      updateStatus(selectedOrder.id, "Approved")
-                    }
-                  >
-                    <CheckCircle size={16} />
-                    Approve Order
-                  </button>
-                )}
-
-              {canManage && selectedOrder.status === "Approved" && (
                 <button
+                  type="button"
                   className="po-primary-button"
-                  onClick={() => updateStatus(selectedOrder.id, "Sent")}
+                  onClick={handleStatusUpdate}
+                  disabled={updating || newStatus === selectedOrder.status}
                 >
-                  <Send size={16} />
-                  Mark as Sent
+                  {updating ? "Updating..." : "Save Status"}
                 </button>
-              )}
-
-              {canManage && selectedOrder.status === "Sent" && (
-                <button
-                  className="po-approve-button"
-                  onClick={() => updateStatus(selectedOrder.id, "Completed")}
-                >
-                  <CheckCircle size={16} />
-                  Mark Completed
-                </button>
-              )}
-
-              {canManage && selectedOrder.status === "Draft" && (
-                <button
-                  className="po-delete-button"
-                  onClick={() => deleteOrder(selectedOrder.id)}
-                >
-                  <Trash2 size={16} />
-                  Delete Draft
-                </button>
-              )}
-
-              {canManage &&
-                !["Completed", "Cancelled"].includes(selectedOrder.status) && (
-                  <button
-                    className="po-delete-button"
-                    onClick={() => updateStatus(selectedOrder.id, "Cancelled")}
-                  >
-                    Cancel Order
-                  </button>
-                )}
-            </div>
+              </div>
+            )}
           </section>
         </div>
       )}
